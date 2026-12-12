@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare exactly Servo v0.9.0 + two pinned, reviewed upstream PR file changes."""
+"""Prepare Servo v0.9.0 + pinned upstream PRs + one local compatibility fix."""
 import argparse
 import pathlib
 import subprocess
@@ -45,10 +45,25 @@ def prepare(root):
         check(git(root, 'rev-parse', f'{commit}:{path}'), after, f'PR {number} target blob')
         git(root, 'checkout', commit, '--', path)
         check(git(root, 'rev-parse', f':{path}'), after, f'PR {number} staged blob')
+    # SVG serialization is called by Window::handle_pending_images_post_reflow.
+    # Element::style(cx) would force another layout reflow from this path.
+    # Read the already computed style instead (same return type).
+    svg_path = PATCHES[0][2]
+    svg_file = root / svg_path
+    old = b'let Some(style) = source_element.style() else {'
+    new = b'let Some(style) = source_element.style_without_reflow() else {'
+    source = svg_file.read_bytes()
+    check(source.count(old), 1, 'SVG API compatibility anchor count')
+    check(git(root, 'hash-object', svg_path), PATCHES[0][4], 'SVG before local fix')
+    fixed = source.replace(old, new, 1)
+    svg_file.write_bytes(fixed)
+    git(root, 'add', '--', svg_path)
+    check(git(root, 'rev-parse', f':{svg_path}'), git(root, 'hash-object', svg_path), 'SVG corrected staged blob')
+    print('PASS: SVG API compatibility fix; corrected blob:', git(root, 'hash-object', svg_path))
     check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), {p[2] for p in PATCHES}, 'staged paths')
     git(root, 'diff', '--cached', '--check')
     check(git(root, 'diff', '--name-only'), '', 'unstaged paths')
-    print('PASS: exact base and both reviewed blobs; only two expected files changed.')
+    print('PASS: exact base, reviewed blobs and local SVG API fix; only two expected files changed.')
     print(root)
 
 if __name__ == '__main__':
