@@ -1,4 +1,4 @@
-name: Servo alpha.3 R1 temporary Windows build
+name: Servo alpha.3 R2 temporary Windows build
 on:
   push:
     branches: [main]
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch and verify exact source revisions
         shell: pwsh
-        run: python prepare.py servo-src
+        run: python prepare_r2.py servo-src
       - uses: ./servo-src/.github/actions/setup-python
         with:
           python-version-file-path: servo-src/.python-version
@@ -88,9 +88,24 @@ jobs:
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha3-r1-windows-engine
+          name: servo-alpha3-r2-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
           if-no-files-found: error
+          retention-days: 1
+      - name: Render R2 regression fixtures
+        shell: pwsh
+        run: |
+          Expand-Archive C:\servo-target\release\msi\ServoShell.zip r2
+          python -m pip install pillow
+          if ($LASTEXITCODE -ne 0) { throw 'Pillow setup failed' }
+          python diagnostics/check_r2.py
+          if ($LASTEXITCODE -ne 0) { throw 'R2 pixel regression gate failed' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: servo-alpha3-r2-visual-results
+          path: r2-results/
+          if-no-files-found: warn
           retention-days: 1
