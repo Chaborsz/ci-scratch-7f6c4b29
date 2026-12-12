@@ -1,0 +1,44 @@
+name: Servo SVG isolation comparison
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/servo-svg-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v5
+        with:
+          name: servo-alpha3-r1-windows-engine
+          run-id: 49024151601
+          github-token: ${{ github.token }}
+          path: r1-download
+      - name: Verify and extract both engines
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = (Get-Content r1-download/ServoShell.zip.sha256 -Raw).Trim()
+          if ((Get-FileHash r1-download/ServoShell.zip).Hash -ine $expected) { throw 'R1 digest mismatch' }
+          Expand-Archive r1-download/ServoShell.zip r1
+          Invoke-WebRequest 'https://github.com/servo/servo/releases/download/v0.9.0/servo-x86_64-windows-msvc.zip' -OutFile baseline.zip
+          if ((Get-FileHash baseline.zip).Hash -ine '138a9150ede0c7a0fd14c0fb2ba51742c02939d1a14600763a4fe58046722c57') { throw 'Baseline digest mismatch' }
+          Expand-Archive baseline.zip baseline
+      - name: Install PNG decoder
+        run: python -m pip install pillow
+      - name: Render and compare
+        shell: pwsh
+        run: python diagnostics/compare.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: servo-svg-isolation-results
+          path: results/
+          if-no-files-found: warn
+          retention-days: 1
