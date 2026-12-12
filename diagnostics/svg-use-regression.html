@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>SVG use instance regression</title>
+<style>
+html,body{margin:0;background:#18202a;color:white;font:12px sans-serif}
+.case{position:absolute;width:132px;height:112px;background:#303030;text-align:center}
+.case svg{position:absolute;left:46px;top:40px;width:40px;height:40px}
+.green{color:#00ff00}.red{color:#ff0000}
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+<symbol id="shared" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="currentColor"/></symbol>
+<symbol id="literal" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="#ff0000"/></symbol>
+<g id="offset-group"><rect x="2" y="5" width="10" height="30" fill="currentColor"/></g>
+</svg>
+<div class="case green" style="left:10px;top:10px">Shared green<svg viewBox="0 0 40 40"><use href="#shared"/></svg></div>
+<div class="case red" style="left:152px;top:10px">Shared red<svg viewBox="0 0 40 40"><use href="#shared"/></svg></div>
+<div class="case green" style="left:294px;top:10px">Literal red<svg viewBox="0 0 40 40"><use href="#literal"/></svg></div>
+<div class="case green" style="left:436px;top:10px">Offset group<svg viewBox="0 0 40 40"><use href="#offset-group" x="20"/></svg></div>
