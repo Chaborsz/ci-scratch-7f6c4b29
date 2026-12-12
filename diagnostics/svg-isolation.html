@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Servo SVG isolation</title>
+<style>
+html,body {margin:0;background:#18202a;color:#fff;font:16px sans-serif}
+.case{position:absolute;width:132px;height:112px;background:#303030;text-align:center}
+.case svg{position:absolute;left:46px;top:40px;width:40px;height:40px}
+.label{position:absolute;left:0;top:4px;width:132px;font-size:12px}
+.css-fill {fill:#00ff00} .css-stroke{fill:none;stroke:#00ff00;stroke-width:12}
+.inherit{color:#00ff00} .current{fill:currentColor}
+#editor{position:absolute;left:10px;top:258px;width:600px;height:42px;background:#333;color:white;border:1px solid #ccc}
+#editor:empty::before{content:"Placeholder";color:#aaa}
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><symbol id="hidden-symbol" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="currentColor"/></symbol><g id="hidden-group"><rect x="5" y="5" width="30" height="30" fill="currentColor"/></g></svg>
+<div class="case" style="left:10px;top:10px"><span class="label">01 literal fill</span><svg viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="#00ff00"/></svg></div>
+<div class="case" style="left:152px;top:10px"><span class="label">02 CSS fill root</span><svg class="css-fill" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30"/></svg></div>
+<div class="case" style="left:294px;top:10px"><span class="label">03 CSS fill child</span><svg viewBox="0 0 40 40"><rect class="css-fill" x="5" y="5" width="30" height="30"/></svg></div>
+<div class="case inherit" style="left:436px;top:10px"><span class="label">04 currentColor attr</span><svg viewBox="0 0 40 40"><rect fill="currentColor" x="5" y="5" width="30" height="30"/></svg></div>
+<div class="case inherit" style="left:578px;top:10px"><span class="label">05 currentColor CSS</span><svg viewBox="0 0 40 40"><rect class="current" x="5" y="5" width="30" height="30"/></svg></div>
+<div class="case inherit" style="left:10px;top:132px"><span class="label">06 internal symbol</span><svg viewBox="0 0 40 40"><defs><symbol id="local-symbol" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="currentColor"/></symbol></defs><use href="#local-symbol"/></svg></div>
+<div class="case inherit" style="left:152px;top:132px"><span class="label">07 hidden symbol</span><svg viewBox="0 0 40 40"><use href="#hidden-symbol"/></svg></div>
+<div class="case inherit" style="left:294px;top:132px"><span class="label">08 hidden group</span><svg viewBox="0 0 40 40"><use href="#hidden-group"/></svg></div>
+<div class="case" style="left:436px;top:132px"><span class="label">09 CSS stroke</span><svg viewBox="0 0 40 40"><path class="css-stroke" d="M5 20 H35"/></svg></div>
+<div class="case inherit" style="left:578px;top:132px"><span class="label">10 inline style</span><svg style="fill:currentColor" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30"/></svg></div>
+<div id="editor" contenteditable="true"></div>
