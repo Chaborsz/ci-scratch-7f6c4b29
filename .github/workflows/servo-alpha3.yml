@@ -1,4 +1,4 @@
-name: Servo alpha.3 temporary Windows build
+name: Servo alpha.3 R1 temporary Windows build
 on:
   push:
     branches: [main]
@@ -68,11 +68,15 @@ jobs:
       - name: Compile Servo
         shell: pwsh
         working-directory: servo-src
-        run: .\mach build --use-crown --locked --profile release
+        run: |
+          .\mach build --use-crown --locked --profile release
+          if ($LASTEXITCODE -ne 0) { throw 'Servo compilation failed' }
       - name: Smoke test
         shell: pwsh
         working-directory: servo-src
-        run: .\mach smoketest --profile release
+        run: |
+          .\mach smoketest --profile release
+          if ($LASTEXITCODE -ne 0) { throw 'Servo smoke test failed' }
       - name: Package
         shell: pwsh
         working-directory: servo-src
@@ -84,7 +88,7 @@ jobs:
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha3-windows-engine
+          name: servo-alpha3-r1-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
