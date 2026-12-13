@@ -75,6 +75,38 @@ def main(destination):
     for path in (GUI, HEADED):
         print('PASS: shell staged blob:', path, git(root, 'rev-parse', ':' + path))
 
+    # Alpha.7 R1: keep intentional transparent selection on system blur.
+    # Ordinary nontransparent inactive selections retain the original grey.
+    layout = 'components/layout/display_list/mod.rs'
+    check(git(root, 'hash-object', layout), '2a4a536150ba3dfe6221ddfdba81b0fc8437e019', 'exact base display list')
+    f = root / layout
+    data = replace_once(f.read_bytes(),
+        '''            let selection_color = if builder.frame_focused {
+                selected_style
+                    .get_background_color()
+                    .as_absolute()
+                    .unwrap_or(&unfocused_color)
+            } else {
+                &unfocused_color
+            };''',
+        '''            let selection_background = selected_style.get_background_color().as_absolute();
+            // Preserve CSS-suppressed selection (e.g. an empty editor placeholder)
+            // even when a native modal dialog removes system focus.
+            let selection_color = if builder.frame_focused ||
+                selection_background.is_some_and(|color| color.is_transparent())
+            {
+                selection_background.unwrap_or(&unfocused_color)
+            } else {
+                &unfocused_color
+            };''', 'respect transparent selection without focus')
+    f.write_bytes(data)
+    git(root, 'add', '--', layout)
+    git(root, 'diff', '--cached', '--check')
+    check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), {p[2] for p in PATCHES} | {GUI, HEADED, layout}, 'alpha.7 R1 staged paths')
+    check(git(root, 'diff', '--name-only'), '', 'alpha.7 R1 unstaged paths')
+    print('PASS: unfocused selection patch blob:', git(root, 'rev-parse', ':' + layout))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('destination')
