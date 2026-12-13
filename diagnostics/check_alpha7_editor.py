@@ -32,3 +32,44 @@ for setting in ('standard','editor'):
         print(label,json.dumps(counts),flush=True)
         (out/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
 print('Completed screenshot matrix; real-range positive control is required before negative interpretation')
+
+# DOM selection is measured independently from the rendered screenshot.
+import time, urllib.request
+def req(port,method,path,data=None):
+    body=None if data is None else json.dumps(data).encode()
+    request=urllib.request.Request('http://127.0.0.1:'+str(port)+path,data=body,method=method,headers={'Content-Type':'application/json'})
+    with urllib.request.urlopen(request,timeout=15) as response:
+        return json.loads(response.read())['value']
+for i,setting in enumerate(('standard','editor')):
+    port=17970+i
+    profile=root/('alpha7-wd-'+setting)
+    profile.mkdir(exist_ok=True)
+    args=[str(engine),'--headless','--hard-fail','--window-size','640x420','--device-pixel-ratio','1','--config-dir',str(profile),'--pref','dom_intersection_observer_enabled=true']
+    if setting=='editor': args+=['--pref','dom_exec_command_enabled=true']
+    session=None
+    with (out/(setting+'-webdriver.log')).open('wb') as log:
+        proc=subprocess.Popen(args+[f'--webdriver={port}','about:blank'],cwd=engine.parent,stdout=log,stderr=subprocess.STDOUT)
+        try:
+            for _ in range(60):
+                if proc.poll() is not None: raise RuntimeError('WebDriver exited')
+                try: req(port,'GET','/status');break
+                except Exception: time.sleep(.5)
+            else: raise RuntimeError('WebDriver readiness timeout')
+            session=req(port,'POST','/session',{'capabilities':{'alwaysMatch':{},'firstMatch':[{}]}})['sessionId']
+            prefix='/session/'+session
+            req(port,'POST',prefix+'/timeouts',{'pageLoad':30000,'script':10000})
+            for mode in modes:
+                req(port,'POST',prefix+'/url',{'url':fixture+'?mode='+mode})
+                row=req(port,'POST',prefix+'/execute/sync',{'script':'return window.snapshot();','args':[]})
+                report[setting+'-'+mode]={'pixels':report[setting+'-'+mode],'dom':row}
+                (out/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+                print(setting,mode,json.dumps({'text':row['text'],'collapsed':row['collapsed'],'anchor':row['anchor'],'focus':row['focus'],'active':row['active']}),flush=True)
+        finally:
+            if session:
+                try:req(port,'DELETE','/session/'+session)
+                except Exception:pass
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+print('DOM and pixel matrix complete')
