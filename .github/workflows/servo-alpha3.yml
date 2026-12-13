@@ -1,4 +1,4 @@
-name: Servo alpha.4 R1 temporary Windows build
+name: Servo alpha.4 R2 temporary Windows build
 on:
   push:
     branches: [main]
@@ -88,7 +88,7 @@ jobs:
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha4-r1-windows-engine
+          name: servo-alpha4-r2-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
@@ -105,7 +105,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha4-r1-svg-regressions
+          name: servo-alpha4-r2-svg-regressions
           path: r2-results/
           if-no-files-found: warn
           retention-days: 1
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha4-r1-compatibility-results
+          name: servo-alpha4-r2-compatibility-results
           path: alpha4-results/
           if-no-files-found: warn
           retention-days: 1
