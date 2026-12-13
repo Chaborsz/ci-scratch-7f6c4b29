@@ -1,0 +1,39 @@
+name: Alpha.7 generated placeholder diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/servo-alpha7-editor.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v5
+        with:
+          name: servo-alpha5-r1-windows-engine
+          run-id: 49122927635
+          github-token: ${{ github.token }}
+          path: alpha7-download
+      - name: Verify unchanged alpha.6 runtime
+        shell: pwsh
+        run: |
+          $expected = (Get-Content alpha7-download/ServoShell.zip.sha256 -Raw).Trim()
+          if ((Get-FileHash alpha7-download/ServoShell.zip).Hash -ine $expected) { throw 'Engine digest mismatch' }
+          Expand-Archive alpha7-download/ServoShell.zip alpha7-engine
+      - name: Install PNG decoder
+        run: python -m pip install pillow
+      - name: Inspect generated placeholder and real selection
+        run: python diagnostics/check_alpha7_editor.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: alpha7-editor-diagnostic
+          path: alpha7-results/
+          if-no-files-found: warn
+          retention-days: 1
