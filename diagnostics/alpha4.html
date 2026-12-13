@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Servo alpha.4 compatibility fixture</title>
+<style>
+html,body{margin:0;background:#18202a;color:#fff;font:16px Arial,sans-serif}
+.cell{position:absolute;width:132px;height:112px;background:#303030;color:lime;text-align:center}
+.cell span{font-size:12px;position:absolute;left:0;top:4px;width:132px;color:white}
+.cell svg,.cell .mask{position:absolute;left:46px;top:40px;width:40px;height:40px}
+.cell .intrinsic{width:auto;height:auto}
+.cell .token{width:var(--size);height:var(--size);--size:40px}
+.cell .mask{background:lime;mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='5' y='5' width='30' height='30' fill='black'/%3E%3C/svg%3E");mask-size:100% 100%}
+.cell .flex{position:absolute;left:46px;top:40px;width:40px;height:40px;display:flex;align-items:center;justify-content:center}
+.cell .flex svg{position:static;width:40px;height:40px;flex-shrink:0}
+.editor{border:1px solid gray;background:#303030;color:white;width:300px;min-height:30px;padding:5px;outline:none}
+#placeholder:empty::before{content:attr(data-placeholder);color:#aaa;pointer-events:none}
+#menu{display:flex;width:max-content;min-width:140px;max-width:350px;align-items:center;gap:8px;background:#333;padding:8px}
+#menu span{white-space:nowrap}
+#ref{display:inline-block;white-space:nowrap}
+</style>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none"><symbol id="sprite" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="currentColor"/></symbol></svg>
+<div class="cell" style="left:10px;top:10px"><span>01 href</span><svg viewBox="0 0 40 40"><use href="#sprite"/></svg></div>
+<div class="cell" style="left:152px;top:10px"><span>02 xlink href</span><svg xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 40 40"><use xlink:href="#sprite"/></svg></div>
+<div class="cell" style="left:294px;top:10px"><span>03 CSS variables</span><svg class="token" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="currentColor"/></svg></div>
+<div class="cell" style="left:436px;top:10px"><span>04 flex icon</span><div class="flex"><svg viewBox="0 0 40 40"><use href="#sprite"/></svg></div></div>
+<div class="cell" style="left:578px;top:10px"><span>05 CSS mask</span><div class="mask"></div></div>
+<div class="cell" style="left:10px;top:132px"><span>06 width height attr</span><svg class="intrinsic" width="40" height="40" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="currentColor"/></svg></div>
+<div class="cell" style="left:152px;top:132px"><span>07 use explicit size</span><svg viewBox="0 0 40 40"><use href="#sprite" width="40" height="40"/></svg></div>
+<div class="cell" style="left:294px;top:132px"><span>08 CSS path paint</span><svg viewBox="0 0 40 40"><path style="fill:currentColor" d="M5 5H35V35H5Z"/></svg></div>
+<div class="cell" style="left:436px;top:132px"><span>09 fill CSS variable</span><svg style="--paint:lime;fill:var(--paint)" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30"/></svg></div>
+<div class="cell" style="left:578px;top:132px"><span>10 inline control</span><svg viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="lime"/></svg></div>
+<section style="position:absolute;left:10px;top:260px">
+<div id="plain" class="editor" contenteditable="true"></div>
+<div id="placeholder" class="editor" contenteditable="true" data-placeholder="Pregunta lo que quieras"></div>
+<div id="plaintext" class="editor" contenteditable="plaintext-only"></div>
+<div id="menu"><b>+</b><span id="menutext">Investigación avanzada</span></div>
+<div id="ref">Investigación avanzada</div>
+</section>
