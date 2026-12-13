@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alpha.4 R1: normalize same-document legacy xlink references in SVG clones."""
+"""Alpha.4 R2: normalize same-document legacy xlink references in SVG clones."""
 import argparse
 from pathlib import Path
 from prepare import git, check, PATCHES
@@ -35,7 +35,7 @@ use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;''', 'Elem
         };
         // Only normalize local fragments, on the serialization clone.
         // This lets the rasterizer consume an ordinary SVG href.
-        set_svg_attribute(cx, use_element, "href", href.str());''', 'namespace-aware local href')
+        set_svg_attribute(cx, use_element, "href", &href.str());''', 'namespace-aware local href')
     f.write_bytes(data)
     git(root, 'add', '--', path)
     git(root, 'diff', '--cached', '--check')
