@@ -40,6 +40,10 @@ for label in ('standard','editor','experimental'):
         row['svg']['href precedence']={'rgb':rgb,'pass':rgb[1]>200 and rgb[0]<50 and rgb[2]<50}
         rgb=im.getpixel((644,440))
         row['svg']['empty href wins']={'rgb':rgb,'pass':all(abs(c-48)<=5 for c in rgb)}
+        rgb=im.getpixel((502,320))
+        row['svg']['reverse attribute order']={'rgb':rgb,'pass':rgb[1]>200 and rgb[0]<50 and rgb[2]<50}
+        rgb=im.getpixel((644,320))
+        row['svg']['missing modern target wins']={'rgb':rgb,'pass':all(abs(c-48)<=5 for c in rgb)}
     port=17870+('standard','editor','experimental').index(label)
     wd_profile=root/('profile-alpha4-wd-'+label)
     wd_profile.mkdir(exist_ok=True)
@@ -91,4 +95,4 @@ if any('webdriver_error' in r for r in report.values()): raise SystemExit('WebDr
 if any(not v['pass'] for r in report.values() for v in r['svg'].values()): raise SystemExit('SVG regression failed')
 for label in ('editor','experimental'):
     if len(report[label]['editing'])!=3 or not all(v.get('pass',False) for v in report[label]['editing'].values()): raise SystemExit('Editor regression failed: '+label)
-print('PASS: 36 SVG samples, 6 required editing checks; standard mode recorded separately')
+print('PASS: 42 SVG samples, 6 required editing checks; standard mode recorded separately')
