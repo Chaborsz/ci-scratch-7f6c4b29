@@ -1,4 +1,4 @@
-name: Servo alpha.4 R3 temporary Windows build
+name: Servo alpha.5 R1 dedicated shell
 on:
   push:
     branches: [main]
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch and verify exact source revisions
         shell: pwsh
-        run: python prepare_alpha4_r3.py servo-src
+        run: python prepare_alpha5.py servo-src
       - uses: ./servo-src/.github/actions/setup-python
         with:
           python-version-file-path: servo-src/.python-version
@@ -97,7 +97,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha4-r3-svg-regressions
+          name: servo-alpha5-r1-svg-regressions
           path: r2-results/
           if-no-files-found: warn
           retention-days: 1
@@ -109,15 +109,42 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha4-r3-compatibility-results
+          name: servo-alpha5-r1-compatibility-results
           path: alpha4-results/
           if-no-files-found: warn
           retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha4-r3-windows-engine
+          name: servo-alpha5-r1-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
           if-no-files-found: error
+          retention-days: 1
+  diagnose-public-page:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v5
+        with:
+          name: servo-alpha4-r3-windows-engine
+          run-id: 49111781538
+          github-token: ${{ github.token }}
+          path: r3-site-download
+      - name: Verify exact alpha.4 R3 package
+        shell: pwsh
+        run: |
+          $expected = (Get-Content r3-site-download/ServoShell.zip.sha256 -Raw).Trim()
+          if ((Get-FileHash r3-site-download/ServoShell.zip).Hash -ine $expected) { throw 'R3 digest mismatch' }
+          Expand-Archive r3-site-download/ServoShell.zip r3-site
+      - name: Inspect anonymous page compatibility
+        run: python diagnostics/check_public_chatgpt.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: servo-alpha5-public-page-measurements
+          path: alpha5-site-results/report.json
+          if-no-files-found: warn
           retention-days: 1
