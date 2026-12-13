@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Alpha.7 editor selection regression</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#151515;color:#eee;font:16px Arial,sans-serif}
+section{position:absolute;left:20px;width:580px;height:70px}label{display:block;font-size:12px;margin-bottom:4px}
+.editor{background:#242424;color:#eee;padding:8px 12px;width:440px;height:38px;outline:none;line-height:22px;white-space:pre-wrap}
+.editor p{margin:0}.placeholder::before{content:attr(data-placeholder);color:#999;float:left;height:0;pointer-events:none}
+.noselect::before{user-select:none}.absolute::before{float:none;position:absolute;height:auto}
+::selection{background:rgb(170,210,250);color:#202020}
+</style>
+<section style="top:10px"><label>Generated placeholder / empty</label><div id="empty" class="editor" contenteditable="true"><p class="placeholder" data-placeholder="Preguntale a ChatGPT"><br></p></div></section>
+<section style="top:90px"><label>Generated placeholder / user-select:none</label><div id="none" class="editor" contenteditable="true"><p class="placeholder noselect" data-placeholder="Preguntale a ChatGPT"><br></p></div></section>
+<section style="top:170px"><label>Generated placeholder / absolute</label><div id="abs" class="editor" contenteditable="true"><p class="placeholder absolute" data-placeholder="Preguntale a ChatGPT"><br></p></div></section>
+<section style="top:250px"><label>Native placeholder control</label><input id="native" class="editor" placeholder="Preguntale a ChatGPT"></section>
+<section style="top:330px"><label>Real text / positive selection control</label><div id="real" class="editor" contenteditable="true"><p>Real selectable text</p></div></section>
+<script>
+const s=getSelection();const mode=new URL(location.href).searchParams.get('mode')||'initial';
+const e=document.getElementById(mode.split('-')[0]);
+if(e){e.focus();if(e.id!=='native'){const p=e.firstElementChild;const r=document.createRange();if(mode.endsWith('-range'))r.selectNodeContents(p);else if(mode.endsWith('-outer'))r.selectNodeContents(e);else {r.setStart(p,0);r.collapse(true)}s.removeAllRanges();s.addRange(r);}}
+window.snapshot=()=>{const sel=getSelection();return {active:document.activeElement.id,text:sel.toString(),collapsed:sel.isCollapsed,rangeCount:sel.rangeCount,anchor:sel.anchorNode&&sel.anchorNode.nodeName,anchorOffset:sel.anchorOffset,focus:sel.focusNode&&sel.focusNode.nodeName,focusOffset:sel.focusOffset,editors:[...document.querySelectorAll('.editor')].map(e=>({id:e.id,text:e.textContent,html:e.innerHTML,pseudo:e.firstElementChild?getComputedStyle(e.firstElementChild,'::before').content:null}))};};
+</script></html>
