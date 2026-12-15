@@ -1,4 +1,4 @@
-name: Servo alpha.9 native drop
+name: Servo alpha.9 R1 native drop
 on:
   push:
     branches: [ci/servo-alpha9-native-drop]
