@@ -35,7 +35,7 @@ for (const type of ["dragenter", "dragover", "dragleave", "drop"]) {
     e.preventDefault();
     const dt = e.dataTransfer;
     report.events.push({
-      type, trusted: e.isTrusted, mouseEvent: e instanceof MouseEvent,
+      type, at: performance.now(), trusted: e.isTrusted, mouseEvent: e instanceof MouseEvent,
       dragEvent: typeof DragEvent !== "undefined" && e instanceof DragEvent,
       types: dt ? Array.from(dt.types) : [],
       itemCount: dt ? dt.items.length : -1,
