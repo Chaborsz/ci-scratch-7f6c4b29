@@ -1,4 +1,4 @@
-name: Servo alpha.9 R2 real Windows OLE drag
+name: Servo alpha.9 R3 real Windows OLE drag
 on:
   push:
     branches: [ci/servo-alpha9-native-drop]
@@ -97,7 +97,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r2-svg-regressions
+          name: servo-alpha9-r3-svg-regressions
           path: r2-results/
           if-no-files-found: warn
           retention-days: 1
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r2-compatibility-results
+          name: servo-alpha9-r3-compatibility-results
           path: alpha4-results/
           if-no-files-found: warn
           retention-days: 1
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r2-upload-results
+          name: servo-alpha9-r3-upload-results
           path: |
             alpha8-upload-results/report.json
             alpha8-upload-results/servo.log
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r2-drag-results
+          name: servo-alpha9-r3-drag-results
           path: |
             alpha9-results/report.json
             alpha9-results/servo.log
@@ -149,7 +149,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r2-native-results
+          name: servo-alpha9-r3-native-results
           path: |
             alpha9-native-results/report.json
             alpha9-native-results/servo.log
@@ -158,7 +158,7 @@ jobs:
           retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha9-r2-windows-engine
+          name: servo-alpha9-r3-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
