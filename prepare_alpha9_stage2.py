@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Alpha.9 stage 2: bounded Windows external file drop, no JS injection."""
+"""Alpha.9 R2: native Windows hover, grouped drop and cancellation; no JS injection."""
 import argparse
 from pathlib import Path
 from prepare import git, check
@@ -13,12 +13,16 @@ SHELL = 'ports/servoshell/desktop/headed_window.rs'
 CARGO = 'ports/servoshell/Cargo.toml'
 TRANSFER = 'components/script/dom/datatransfer/datatransfer.rs'
 TRACING = 'components/constellation/tracing.rs'
+APP = 'ports/servoshell/desktop/app.rs'
+LOOP = 'ports/servoshell/desktop/event_loop.rs'
 BASE = {
     EVENTS: '4d6611dc09c54211de23cbf39e5aa7a57f01df91',
     HANDLER: 'fcc97a41000b3b59ff639b77926a45072dead2a6',
     CARGO: 'a534ce05bd9c99a4eeb5a85df1821e2225c19431',
     TRANSFER: 'bbbc883c61840db7001e4126bc0b0e135a4b950e',
     TRACING: '9483c5d11239d49ebe48b6e202da103e40bd0e94',
+    APP: '45ae22d45e8bf028dc28af40ad94e8ee197eed64',
+    LOOP: '9051c80f60993b6d2e80d083f12ac75564c4eea1',
 }
 
 def edit(root, path, old, new, label):
@@ -37,13 +41,35 @@ def main(destination):
         'register native drop trace target')
     edit(root, EVENTS, '    EditingAction(ClipboardAction),',
         '''    EditingAction(ClipboardAction),
-    /// A file explicitly released by the user over the native webview.
+    /// An external file drag over the native webview.
     ExternalFileDrop {
         point: WebViewPoint,
-        name: String,
-        mime_type: String,
-        bytes: Vec<u8>,
+        phase: ExternalFileDragPhase,
+        files: Vec<ExternalFileDragItem>,
     },''', 'external file input variant')
+    edit(root, EVENTS, '/// An input event that is sent from the embedder to Servo.',
+        '''#[derive(Clone, Copy, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
+pub enum ExternalFileDragPhase {
+    Hover,
+    Leave,
+    Drop,
+}
+
+#[derive(Clone, Deserialize, MallocSizeOf, Serialize)]
+pub struct ExternalFileDragItem {
+    pub name: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
+// Never dump private file contents into event tracing.
+impl std::fmt::Debug for ExternalFileDragItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalFileDragItem").field("size", &self.bytes.len()).finish()
+    }
+}
+
+/// An input event that is sent from the embedder to Servo.''', 'file drag phases and redacted payload')
     edit(root, EVENTS, '            InputEvent::EditingAction(..) => None,',
         '''            InputEvent::EditingAction(..) => None,
             InputEvent::ExternalFileDrop { point, .. } => Some(*point),''', 'route file drop through hit testing')
@@ -98,9 +124,15 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     }
 
     pub(crate) fn data_store(&self)''', 'initialize external copy operation')
+    edit(root, HANDLER, '    current_hover_target: MutNullableDom<Element>,',
+        '''    current_hover_target: MutNullableDom<Element>,
+    external_drag_target: MutNullableDom<Element>,''', 'external drag target field')
+    edit(root, HANDLER, '            current_hover_target: Default::default(),',
+        '''            current_hover_target: Default::default(),
+            external_drag_target: Default::default(),''', 'initialize external drag target')
     edit(root, HANDLER, '                InputEvent::MouseButton(mouse_button_event) => {',
-        '''                InputEvent::ExternalFileDrop { ref name, ref mime_type, ref bytes, .. } => {
-                    self.handle_external_file_drop(cx, &event, name, mime_type, bytes)
+        '''                InputEvent::ExternalFileDrop { phase, ref files, .. } => {
+                    self.handle_external_file_drop(cx, &event, phase, files)
                 },
                 InputEvent::MouseButton(mouse_button_event) => {''', 'document dispatch branch')
     edit(root, HANDLER, '    fn handle_wheel_event(',
@@ -108,74 +140,93 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         &self,
         cx: &mut JSContext,
         input_event: &ConstellationInputEvent,
-        name: &str,
-        mime_type: &str,
-        bytes: &[u8],
+        phase: embedder_traits::ExternalFileDragPhase,
+        files: &[embedder_traits::ExternalFileDragItem],
     ) -> InputEventResult {
         use std::cell::RefCell;
         use std::rc::Rc;
+        use embedder_traits::ExternalFileDragPhase;
         use crate::dom::datatransfer::DataTransfer;
         use crate::dom::event::dragevent::DragEvent;
         use crate::drag::drag_data_store::{DragDataStore, Kind, Mode};
         use crate::dom::bindings::codegen::Bindings::DataTransferBinding::DataTransferMethods;
 
-        let Some(hit) = self.window.hit_test_from_input_event(cx, HitTestFlags::empty(), input_event) else {
-            return InputEventResult::DispatchFailed;
+        let hit = self.window.hit_test_from_input_event(cx, HitTestFlags::empty(), input_event);
+        let client = hit.as_ref().map_or(Point2D::zero(), |hit| hit.point_in_frame.to_i32());
+        let page = hit.as_ref().map_or(Point2D::zero(), |hit|
+            hit.point_relative_to_initial_containing_block.to_i32());
+        let target = if phase == ExternalFileDragPhase::Leave {
+            None
+        } else {
+            hit.and_then(|hit| hit.node.inclusive_ancestors(ShadowIncluding::Yes)
+                .find_map(DomRoot::downcast::<Element>))
         };
-        let Some(element) = hit.node.inclusive_ancestors(ShadowIncluding::Yes)
-            .find_map(DomRoot::downcast::<Element>) else {
-            return InputEventResult::DispatchFailed;
-        };
-        let target = element.upcast::<EventTarget>();
-        let client = hit.point_in_frame.to_i32();
-        let page = hit.point_relative_to_initial_containing_block.to_i32();
-        let make_store = |mode, payload: Vec<u8>| {
+        let old = self.external_drag_target.get();
+        let make_store = |mode| {
             let mut store = DragDataStore::new();
             store.set_mode(mode);
-            if store.add(Kind::File {
-                bytes: payload,
-                name: DOMString::from(name),
-                type_: mime_type.to_owned(),
-            }).is_err() {
-                return None;
+            for file in files {
+                if store.add(Kind::File {
+                    bytes: if mode == Mode::ReadOnly { file.bytes.clone() } else { Vec::new() },
+                    name: DOMString::from(file.name.as_str()),
+                    type_: file.mime_type.clone(),
+                }).is_err() {
+                    return None;
+                }
             }
             Some(Rc::new(RefCell::new(Some(store))))
         };
-
-        // No file content is placed in the protected dragenter/dragover store.
-        // At this stage these negotiation events run at release, not during hover.
-        let Some(protected) = make_store(Mode::Protected, Vec::new()) else {
+        let Some(protected) = make_store(Mode::Protected) else {
             return InputEventResult::DispatchFailed;
         };
         let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&protected));
         transfer.set_external_copy_effect();
-        let enter = DragEvent::new_for_external_drop(cx, &self.window, "dragenter".into(),
-            &transfer, client, page, input_event.active_keyboard_modifiers);
-        enter.upcast::<Event>().fire(cx, target);
-        let over = DragEvent::new_for_external_drop(cx, &self.window, "dragover".into(),
-            &transfer, client, page, input_event.active_keyboard_modifiers);
-        let accepted = !over.upcast::<Event>().fire(cx, target);
-        if !accepted || transfer.DropEffect().to_string() == "none" {
-            let leave = DragEvent::new_for_external_drop(cx, &self.window, "dragleave".into(),
-                &transfer, client, page, input_event.active_keyboard_modifiers);
-            leave.upcast::<Event>().fire(cx, target);
+        let fire = |cx: &mut JSContext, kind: &str, element: &Element, data: &DataTransfer| {
+            let event = DragEvent::new_for_external_drop(cx, &self.window, kind.into(),
+                data, client, page, input_event.active_keyboard_modifiers);
+            let event = event.upcast::<Event>();
+            event.fire(cx, element.upcast());
+            InputEventResult::from(event.flags())
+        };
+        if old != target {
+            if let Some(old) = old.as_deref() {
+                fire(cx, "dragleave", old, &transfer);
+            }
+            self.external_drag_target.set(target.as_deref());
+            if let Some(target) = target.as_deref() {
+                fire(cx, "dragenter", target, &transfer);
+            }
+        }
+        let Some(target) = target.as_deref() else {
             let _ = protected.borrow_mut().take();
             return InputEventResult::default();
-        }
+        };
+        let over = fire(cx, "dragover", target, &transfer);
+        let accepted = over.contains(InputEventResult::DefaultPrevented) &&
+            transfer.DropEffect().to_string() != "none";
         let _ = protected.borrow_mut().take();
-
-        // The real file is available only to the synchronous trusted drop dispatch.
-        let Some(readable) = make_store(Mode::ReadOnly, bytes.to_vec()) else {
+        if phase != ExternalFileDragPhase::Drop {
+            return over;
+        }
+        self.external_drag_target.set(None);
+        if !accepted {
+            let Some(store) = make_store(Mode::Protected) else {
+                return InputEventResult::DispatchFailed;
+            };
+            let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&store));
+            fire(cx, "dragleave", target, &transfer);
+            let _ = store.borrow_mut().take();
+            return InputEventResult::default();
+        }
+        // Only the trusted drop exposes the actual file contents.
+        let Some(readable) = make_store(Mode::ReadOnly) else {
             return InputEventResult::DispatchFailed;
         };
         let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&readable));
         transfer.set_external_copy_effect();
-        let drop_event = DragEvent::new_for_external_drop(cx, &self.window, "drop".into(),
-            &transfer, client, page, input_event.active_keyboard_modifiers);
-        let event = drop_event.upcast::<Event>();
-        event.fire(cx, target);
+        let result = fire(cx, "drop", target, &transfer);
         let _ = readable.borrow_mut().take();
-        event.flags().into()
+        result
     }
 
     fn handle_wheel_event(''', 'protected negotiation and trusted drop')
@@ -183,62 +234,226 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     edit(root, CARGO, 'features = ["Win32_Graphics_Gdi", "Win32_System_Console"]',
         'features = ["Win32_Graphics_Gdi", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"]',
         'Windows cursor API')
+    edit(root, LOOP, '    RequestRepaint(ServoShellWindowId),',
+        '''    RequestRepaint(ServoShellWindowId),
+    #[cfg(target_os = "windows")]
+    ExternalDragTick(ServoShellWindowId),
+    #[cfg(target_os = "windows")]
+    ExternalDropFlush(ServoShellWindowId),''', 'native drag event loop messages')
+    edit(root, APP, '            AppEvent::RequestRepaint(window_id) => {',
+        '''            #[cfg(target_os = "windows")]
+            AppEvent::ExternalDragTick(window_id) => {
+                if let Some(window) = state.window(window_id) &&
+                    let Some(headed) = window.platform_window().as_headed_window()
+                {
+                    headed.external_drag_tick(&window);
+                }
+            },
+            #[cfg(target_os = "windows")]
+            AppEvent::ExternalDropFlush(window_id) => {
+                if let Some(window) = state.window(window_id) &&
+                    let Some(headed) = window.platform_window().as_headed_window()
+                {
+                    headed.external_drop_flush(&window);
+                }
+            },
+            AppEvent::RequestRepaint(window_id) => {''', 'route native drag loop messages')
+    edit(root, SHELL, '    tooltip_timer: TooltipTimer,',
+        '''    tooltip_timer: TooltipTimer,
+    #[cfg(target_os = "windows")]
+    external_drag_paths: RefCell<Vec<std::path::PathBuf>>,
+    #[cfg(target_os = "windows")]
+    external_drag_timer: RefCell<Option<std::sync::Arc<()>>>,
+    #[cfg(target_os = "windows")]
+    external_drag_point: Cell<Option<Point2D<f32, DevicePixel>>>,
+    #[cfg(target_os = "windows")]
+    external_drop_paths: RefCell<Vec<std::path::PathBuf>>,
+    #[cfg(target_os = "windows")]
+    external_drop_point: Cell<Option<Point2D<f32, DevicePixel>>>,''', 'per-window drag session')
+    edit(root, SHELL, '            tooltip_timer,',
+        '''            tooltip_timer,
+            #[cfg(target_os = "windows")]
+            external_drag_paths: Default::default(),
+            #[cfg(target_os = "windows")]
+            external_drag_timer: Default::default(),
+            #[cfg(target_os = "windows")]
+            external_drag_point: Default::default(),
+            #[cfg(target_os = "windows")]
+            external_drop_paths: Default::default(),
+            #[cfg(target_os = "windows")]
+            external_drop_point: Default::default(),''', 'initialize drag session')
     edit(root, SHELL, '    /// Helper function to handle mouse move events.',
         '''    #[cfg(target_os = "windows")]
-    fn handle_external_file_drop(&self, webview: &WebView, path: &std::path::Path) {
-        use std::io::Read;
+    fn external_cursor_point(&self) -> Option<Point2D<f32, DevicePixel>> {
         use windows_sys::Win32::Foundation::POINT;
         use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
         use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
-        const MAX_DROP_BYTES: u64 = 64 * 1024 * 1024;
-        if self.has_active_dialog_for_webview(webview.id()) {
-            return;
-        }
-        let Ok(handle) = self.winit_window.window_handle() else { return; };
-        let RawWindowHandle::Win32(handle) = handle.as_raw() else { return; };
+        let handle = self.winit_window.window_handle().ok()?;
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else { return None; };
         let mut cursor = POINT { x: 0, y: 0 };
-        // Windows OLE drag events do not guarantee a preceding CursorMoved.
-        // Query the cursor at receipt and convert physical screen to client pixels.
         if unsafe { GetCursorPos(&mut cursor) } == 0 ||
             unsafe { ScreenToClient(handle.hwnd.get() as _, &mut cursor) } == 0 {
-            return;
+            return None;
         }
         let mut point = Point2D::<f32, DevicePixel>::new(cursor.x as f32, cursor.y as f32);
         point.y -= (self.toolbar_height() * self.hidpi_scale_factor()).0;
-        let rect: Rect<_, _> = webview.size().into();
-        if !rect.contains(point) { return; }
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return; };
-        let Ok(file) = std::fs::File::open(path) else { return; };
-        let Ok(meta) = file.metadata() else { return; };
-        if !meta.is_file() || meta.len() > MAX_DROP_BYTES { return; }
-        let mut bytes = Vec::new();
-        if file.take(MAX_DROP_BYTES + 1).read_to_end(&mut bytes).is_err() ||
-            bytes.len() as u64 > MAX_DROP_BYTES {
-            return;
+        Some(point)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn external_drag_items(paths: &[std::path::PathBuf], read: bool) -> Vec<servo::ExternalFileDragItem> {
+        use std::io::Read;
+        const MAX_BYTES: u64 = 64 * 1024 * 1024;
+        let mut remaining = MAX_BYTES;
+        let mut items = Vec::new();
+        for path in paths.iter().take(32) {
+            let Some(name) = path.file_name() else { continue; };
+            let mut bytes = Vec::new();
+            if read {
+                let Ok(file) = std::fs::File::open(path) else { continue; };
+                let Ok(meta) = file.metadata() else { continue; };
+                if !meta.is_file() || meta.len() > remaining { continue; }
+                if file.take(remaining + 1).read_to_end(&mut bytes).is_err() ||
+                    bytes.len() as u64 > remaining { continue; }
+                remaining -= bytes.len() as u64;
+            }
+            items.push(servo::ExternalFileDragItem {
+                name: name.to_string_lossy().into_owned(),
+                mime_type: mime_guess::from_path(path).first_or_octet_stream().essence_str().to_owned(),
+                bytes,
+            });
         }
+        items
+    }
+
+    #[cfg(target_os = "windows")]
+    fn external_drag_cancel(&self, window: &ServoShellWindow) {
+        let _ = self.external_drag_timer.borrow_mut().take();
+        let paths = std::mem::take(&mut *self.external_drag_paths.borrow_mut());
+        if let Some(point) = self.external_drag_point.take() &&
+            let Some(webview) = window.active_webview()
+        {
+            webview.notify_input_event(InputEvent::ExternalFileDrop {
+                point: point.into(),
+                phase: servo::ExternalFileDragPhase::Leave,
+                files: Self::external_drag_items(&paths, false),
+            });
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn external_drag_tick(&self, window: &ServoShellWindow) {
+        if self.external_drag_timer.borrow().is_none() { return; }
+        let Some(webview) = window.active_webview() else { return; };
+        let rect: Rect<_, _> = webview.size().into();
+        let point = self.external_cursor_point().filter(|p| rect.contains(*p) &&
+            !self.has_active_dialog_for_webview(webview.id()));
+        let paths = self.external_drag_paths.borrow();
+        let previous = self.external_drag_point.replace(point);
+        let (phase, point) = match (point, previous) {
+            (Some(point), _) => (servo::ExternalFileDragPhase::Hover, point),
+            (None, Some(point)) => (servo::ExternalFileDragPhase::Leave, point),
+            _ => return,
+        };
         webview.notify_input_event(InputEvent::ExternalFileDrop {
-            point: point.into(),
-            name: name.to_owned(),
-            mime_type: mime_guess::from_path(path).first_or_octet_stream().essence_str().to_owned(),
-            bytes,
+            point: point.into(), phase,
+            files: Self::external_drag_items(&paths, false),
         });
     }
 
-    /// Helper function to handle mouse move events.''', 'Windows native drop with current cursor and bounded file read')
-    edit(root, SHELL, '        // Handle the event\n        let mut consumed = false;',
-        '''        // Route explicit file releases before egui can consume them.
-        #[cfg(target_os = "windows")]
-        if let WindowEvent::DroppedFile(ref path) = event {
-            if let Some(webview) = window.active_webview() {
-                self.handle_external_file_drop(&webview, path);
-            }
+    #[cfg(target_os = "windows")]
+    fn external_drag_start(&self, window: &ServoShellWindow, path: std::path::PathBuf) {
+        let mut paths = self.external_drag_paths.borrow_mut();
+        if paths.len() < 32 && !paths.contains(&path) { paths.push(path); }
+        drop(paths);
+        if self.external_drag_timer.borrow().is_none() {
+            let token = std::sync::Arc::new(());
+            let weak = std::sync::Arc::downgrade(&token);
+            *self.external_drag_timer.borrow_mut() = Some(token);
+            let proxy = self.event_loop_proxy.clone();
+            let id = self.id();
+            // Winit's OLE DragOver callback does not expose motion events.
+            // Poll only while the native drag is active; no permanent timer.
+            thread::spawn(move || {
+                while weak.strong_count() != 0 {
+                    thread::sleep(Duration::from_millis(50));
+                    if weak.strong_count() == 0 ||
+                        proxy.send_event(AppEvent::ExternalDragTick(id)).is_err() { break; }
+                }
+            });
+        }
+        self.external_drag_tick(window);
+    }
+
+    #[cfg(target_os = "windows")]
+    fn external_drop_queue(&self, path: std::path::PathBuf) {
+        let _ = self.external_drag_timer.borrow_mut().take();
+        let mut paths = self.external_drop_paths.borrow_mut();
+        if paths.is_empty() {
+            self.external_drop_point.set(self.external_cursor_point());
+            let proxy = self.event_loop_proxy.clone();
+            let id = self.id();
+            // Winit emits one DroppedFile per path. Collect one OLE batch before dispatch.
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(25));
+                let _ = proxy.send_event(AppEvent::ExternalDropFlush(id));
+            });
+        }
+        if paths.len() < 32 && !paths.contains(&path) { paths.push(path); }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn external_drop_flush(&self, window: &ServoShellWindow) {
+        let paths = std::mem::take(&mut *self.external_drop_paths.borrow_mut());
+        let point = self.external_drop_point.take();
+        let Some(webview) = window.active_webview() else {
+            self.external_drag_cancel(window);
             return;
+        };
+        let rect: Rect<_, _> = webview.size().into();
+        let Some(point) = point.filter(|p| rect.contains(*p) &&
+            !self.has_active_dialog_for_webview(webview.id())) else {
+            self.external_drag_cancel(window);
+            return;
+        };
+        let files = Self::external_drag_items(&paths, true);
+        if files.is_empty() {
+            self.external_drag_cancel(window);
+            return;
+        }
+        self.external_drag_paths.borrow_mut().clear();
+        self.external_drag_point.set(None);
+        webview.notify_input_event(InputEvent::ExternalFileDrop {
+            point: point.into(),
+            phase: servo::ExternalFileDragPhase::Drop,
+            files,
+        });
+    }
+
+    /// Helper function to handle mouse move events.''', 'Windows hover polling, grouped release and cleanup')
+    edit(root, SHELL, '        // Handle the event\n        let mut consumed = false;',
+        '''        // Keep native OLE events independent of egui's mouse consumption.
+        #[cfg(target_os = "windows")]
+        match event {
+            WindowEvent::HoveredFile(ref path) => {
+                self.external_drag_start(&window, path.clone());
+                return;
+            },
+            WindowEvent::HoveredFileCancelled => {
+                self.external_drag_cancel(&window);
+                return;
+            },
+            WindowEvent::DroppedFile(ref path) => {
+                self.external_drop_queue(path.clone());
+                return;
+            },
+            _ => {},
         }
 
         // Handle the event
-        let mut consumed = false;''', 'intercept Windows release before GUI and local navigation')
+        let mut consumed = false;''', 'native drag enter, cancel and release')
 
-    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING}
+    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING, APP, LOOP}
     git(root, 'add', '--', *sorted(touched))
     git(root, 'diff', '--cached', '--check')
     check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), before | touched, 'stage 2 paths')
