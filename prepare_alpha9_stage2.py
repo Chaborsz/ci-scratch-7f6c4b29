@@ -12,11 +12,13 @@ DRAG = 'components/script/dom/event/dragevent.rs'
 SHELL = 'ports/servoshell/desktop/headed_window.rs'
 CARGO = 'ports/servoshell/Cargo.toml'
 TRANSFER = 'components/script/dom/datatransfer/datatransfer.rs'
+TRACING = 'components/constellation/tracing.rs'
 BASE = {
     EVENTS: '4d6611dc09c54211de23cbf39e5aa7a57f01df91',
     HANDLER: 'fcc97a41000b3b59ff639b77926a45072dead2a6',
     CARGO: 'a534ce05bd9c99a4eeb5a85df1821e2225c19431',
     TRANSFER: 'bbbc883c61840db7001e4126bc0b0e135a4b950e',
+    TRACING: '9483c5d11239d49ebe48b6e202da103e40bd0e94',
 }
 
 def edit(root, path, old, new, label):
@@ -29,6 +31,10 @@ def main(destination):
     before = set(git(root, 'diff', '--cached', '--name-only').splitlines())
     for path, sha in BASE.items():
         check(git(root, 'hash-object', path), sha, 'exact base ' + path)
+    edit(root, TRACING, '                InputEvent::EditingAction(..) => target_variant!("EditingAction"),',
+        '''                InputEvent::EditingAction(..) => target_variant!("EditingAction"),
+                InputEvent::ExternalFileDrop { .. } => target_variant!("ExternalFileDrop"),''',
+        'register native drop trace target')
     edit(root, EVENTS, '    EditingAction(ClipboardAction),',
         '''    EditingAction(ClipboardAction),
     /// A file explicitly released by the user over the native webview.
@@ -232,7 +238,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         // Handle the event
         let mut consumed = false;''', 'intercept Windows release before GUI and local navigation')
 
-    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER}
+    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING}
     git(root, 'add', '--', *sorted(touched))
     git(root, 'diff', '--cached', '--check')
     check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), before | touched, 'stage 2 paths')
