@@ -269,7 +269,9 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     #[cfg(target_os = "windows")]
     external_drop_paths: RefCell<Vec<std::path::PathBuf>>,
     #[cfg(target_os = "windows")]
-    external_drop_point: Cell<Option<Point2D<f32, DevicePixel>>>,''', 'per-window drag session')
+    external_drop_point: Cell<Option<Point2D<f32, DevicePixel>>>,
+    #[cfg(target_os = "windows")]
+    external_drop_view: Cell<Option<WebViewId>>,''', 'per-window drag session')
     edit(root, SHELL, '            tooltip_timer,',
         '''            tooltip_timer,
             #[cfg(target_os = "windows")]
@@ -281,7 +283,9 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
             #[cfg(target_os = "windows")]
             external_drop_paths: Default::default(),
             #[cfg(target_os = "windows")]
-            external_drop_point: Default::default(),''', 'initialize drag session')
+            external_drop_point: Default::default(),
+            #[cfg(target_os = "windows")]
+            external_drop_view: Default::default(),''', 'initialize drag session')
     edit(root, SHELL, '    /// Helper function to handle mouse move events.',
         '''    #[cfg(target_os = "windows")]
     fn external_cursor_point(&self) -> Option<Point2D<f32, DevicePixel>> {
@@ -386,11 +390,12 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     }
 
     #[cfg(target_os = "windows")]
-    fn external_drop_queue(&self, path: std::path::PathBuf) {
+    fn external_drop_queue(&self, window: &ServoShellWindow, path: std::path::PathBuf) {
         let _ = self.external_drag_timer.borrow_mut().take();
         let mut paths = self.external_drop_paths.borrow_mut();
         if paths.is_empty() {
             self.external_drop_point.set(self.external_cursor_point());
+            self.external_drop_view.set(window.active_webview().map(|view| view.id()));
             let proxy = self.event_loop_proxy.clone();
             let id = self.id();
             // Winit emits one DroppedFile per path. Collect one OLE batch before dispatch.
@@ -406,12 +411,13 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     pub(crate) fn external_drop_flush(&self, window: &ServoShellWindow) {
         let paths = std::mem::take(&mut *self.external_drop_paths.borrow_mut());
         let point = self.external_drop_point.take();
+        let view = self.external_drop_view.take();
         let Some(webview) = window.active_webview() else {
             self.external_drag_cancel(window);
             return;
         };
         let rect: Rect<_, _> = webview.size().into();
-        let Some(point) = point.filter(|p| rect.contains(*p) &&
+        let Some(point) = point.filter(|p| view == Some(webview.id()) && rect.contains(*p) &&
             !self.has_active_dialog_for_webview(webview.id())) else {
             self.external_drag_cancel(window);
             return;
@@ -444,7 +450,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
                 return;
             },
             WindowEvent::DroppedFile(ref path) => {
-                self.external_drop_queue(path.clone());
+                self.external_drop_queue(&window, path.clone());
                 return;
             },
             _ => {},
