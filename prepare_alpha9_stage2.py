@@ -11,10 +11,12 @@ HANDLER = 'components/script/dom/document/document_event_handler.rs'
 DRAG = 'components/script/dom/event/dragevent.rs'
 SHELL = 'ports/servoshell/desktop/headed_window.rs'
 CARGO = 'ports/servoshell/Cargo.toml'
+TRANSFER = 'components/script/dom/datatransfer/datatransfer.rs'
 BASE = {
     EVENTS: '4d6611dc09c54211de23cbf39e5aa7a57f01df91',
     HANDLER: 'fcc97a41000b3b59ff639b77926a45072dead2a6',
     CARGO: 'a534ce05bd9c99a4eeb5a85df1821e2225c19431',
+    TRANSFER: 'bbbc883c61840db7001e4126bc0b0e135a4b950e',
 }
 
 def edit(root, path, old, new, label):
@@ -43,7 +45,6 @@ def main(destination):
     edit(root, DRAG, 'impl DragEventMethods<crate::DomTypeHolder> for DragEvent {',
         '''impl DragEvent {
     /// Dispatch is performed by the native input handler, not by page script.
-    #[expect(clippy::too_many_arguments)]
     pub(crate) fn new_for_external_drop(
         cx: &mut JSContext,
         window: &Window,
@@ -84,6 +85,13 @@ def main(destination):
 
 impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted event constructor')
 
+    edit(root, TRANSFER, '    pub(crate) fn data_store(&self)', 
+        '''    pub(crate) fn set_external_copy_effect(&self) {
+        *self.effect_allowed.borrow_mut() = DOMString::from_static("copy").traced();
+        *self.drop_effect.borrow_mut() = DOMString::from_static("copy").traced();
+    }
+
+    pub(crate) fn data_store(&self)''', 'initialize external copy operation')
     edit(root, HANDLER, '                InputEvent::MouseButton(mouse_button_event) => {',
         '''                InputEvent::ExternalFileDrop { ref name, ref mime_type, ref bytes, .. } => {
                     self.handle_external_file_drop(cx, &event, name, mime_type, bytes)
@@ -134,7 +142,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
             return InputEventResult::DispatchFailed;
         };
         let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&protected));
-        transfer.SetDropEffect(DOMString::from_static("copy"));
+        transfer.set_external_copy_effect();
         let enter = DragEvent::new_for_external_drop(cx, &self.window, "dragenter".into(),
             &transfer, client, page, input_event.active_keyboard_modifiers);
         enter.upcast::<Event>().fire(cx, target);
@@ -145,22 +153,22 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
             let leave = DragEvent::new_for_external_drop(cx, &self.window, "dragleave".into(),
                 &transfer, client, page, input_event.active_keyboard_modifiers);
             leave.upcast::<Event>().fire(cx, target);
-            protected.borrow_mut().take();
+            let _ = protected.borrow_mut().take();
             return InputEventResult::default();
         }
-        protected.borrow_mut().take();
+        let _ = protected.borrow_mut().take();
 
         // The real file is available only to the synchronous trusted drop dispatch.
         let Some(readable) = make_store(Mode::ReadOnly, bytes.to_vec()) else {
             return InputEventResult::DispatchFailed;
         };
         let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&readable));
-        transfer.SetDropEffect(DOMString::from_static("copy"));
+        transfer.set_external_copy_effect();
         let drop_event = DragEvent::new_for_external_drop(cx, &self.window, "drop".into(),
             &transfer, client, page, input_event.active_keyboard_modifiers);
         let event = drop_event.upcast::<Event>();
         event.fire(cx, target);
-        readable.borrow_mut().take();
+        let _ = readable.borrow_mut().take();
         event.flags().into()
     }
 
@@ -224,7 +232,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         // Handle the event
         let mut consumed = false;''', 'intercept Windows release before GUI and local navigation')
 
-    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO}
+    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER}
     git(root, 'add', '--', *sorted(touched))
     git(root, 'diff', '--cached', '--check')
     check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), before | touched, 'stage 2 paths')
