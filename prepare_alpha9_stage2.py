@@ -15,6 +15,7 @@ TRANSFER = 'components/script/dom/datatransfer/datatransfer.rs'
 TRACING = 'components/constellation/tracing.rs'
 APP = 'ports/servoshell/desktop/app.rs'
 LOOP = 'ports/servoshell/desktop/event_loop.rs'
+SHELL_TRACING = 'ports/servoshell/desktop/tracing.rs'
 BASE = {
     EVENTS: '4d6611dc09c54211de23cbf39e5aa7a57f01df91',
     HANDLER: 'fcc97a41000b3b59ff639b77926a45072dead2a6',
@@ -23,6 +24,7 @@ BASE = {
     TRACING: '9483c5d11239d49ebe48b6e202da103e40bd0e94',
     APP: '45ae22d45e8bf028dc28af40ad94e8ee197eed64',
     LOOP: '9051c80f60993b6d2e80d083f12ac75564c4eea1',
+    SHELL_TRACING: '7b62b64e43398d133a287d9f24ff1a1d422609a4',
 }
 
 def edit(root, path, old, new, label):
@@ -234,6 +236,13 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     edit(root, CARGO, 'features = ["Win32_Graphics_Gdi", "Win32_System_Console"]',
         'features = ["Win32_Graphics_Gdi", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"]',
         'Windows cursor API')
+    edit(root, SHELL_TRACING, '                Self::UserEvent(AppEvent::Waker) => target!("UserEvent(Waker)"),',
+        '''                Self::UserEvent(AppEvent::Waker) => target!("UserEvent(Waker)"),
+                #[cfg(target_os = "windows")]
+                Self::UserEvent(AppEvent::ExternalDragTick(..)) => target!("UserEvent(ExternalDragTick)"),
+                #[cfg(target_os = "windows")]
+                Self::UserEvent(AppEvent::ExternalDropFlush(..)) => target!("UserEvent(ExternalDropFlush)"),''',
+        'register external drag loop trace variants')
     edit(root, LOOP, '    RequestRepaint(ServoShellWindowId),',
         '''    RequestRepaint(ServoShellWindowId),
     #[cfg(target_os = "windows")]
@@ -459,7 +468,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         // Handle the event
         let mut consumed = false;''', 'native drag enter, cancel and release')
 
-    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING, APP, LOOP}
+    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING, APP, LOOP, SHELL_TRACING}
     git(root, 'add', '--', *sorted(touched))
     git(root, 'diff', '--cached', '--check')
     check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), before | touched, 'stage 2 paths')
