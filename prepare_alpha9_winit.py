@@ -129,7 +129,7 @@ edit(p, '''        if get_data_result >= 0 {
                 return None;
             }
             let hdrop = unsafe { medium.u.hGlobal as HDROP };
-            if hdrop.is_null() {
+            if hdrop == 0 {
                 unsafe { ReleaseStgMedium(&mut medium) };
                 return None;
             }''')
