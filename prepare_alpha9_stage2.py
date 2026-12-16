@@ -168,7 +168,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     /// The event handler calls this only when the page did not cancel the drop.
     pub(crate) fn accepts_native_file_drop(&self, count: usize) -> bool {
         matches!(&*self.input_type(), InputType::File(..)) &&
-            self.is_mutable() && !self.Webkitdirectory() &&
+            self.is_mutable() && self.upcast::<Node>().is_connected() && !self.Webkitdirectory() &&
             count > 0 && (self.Multiple() || count == 1)
     }
 
