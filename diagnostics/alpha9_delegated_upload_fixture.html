@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Native delegated upload regression</title>
+<style>
+html,body,#root { margin:0; width:100%; height:100%; overflow:hidden; }
+#root { display:flex; align-items:center; justify-content:center; background:#ddd; }
+#composer { padding:24px; background:white; width:65%; }
+#overlay { position:fixed; inset:0; background:rgba(0,100,255,.12); display:grid; place-items:center; }
+#message { width:90%; height:80px; }
+</style>
+<div id="root"><div id="composer"><textarea id="message"></textarea></div></div>
+<script>
+"use strict";
+window.report = {constructor:null, events:[], files:[], error:null, uploads:[], overlaySeen:false,
+  boundaryErrors:[], entrySupported:null, protectedErrors:[], done:false};
+const root = document.getElementById("root");
+try {
+  const dt=new DataTransfer();
+  dt.effectAllowed="copyMove";
+  report.constructor={pass: dt.effectAllowed==="copyMove" && dt.dropEffect==="none" &&
+    new DragEvent("drop",{dataTransfer:dt}).dataTransfer===dt};
+} catch(e){report.constructor={pass:false,error:String(e)};}
+const activeTargets=new Set();
+let overlay=null;
+function enter(e){
+  activeTargets.add(e.target);
+  if(!overlay){
+    overlay=document.createElement("div");
+    overlay.id="overlay";
+    const label=document.createElement("span");
+    label.id="overlay-label";
+    label.textContent="Drop files";
+    overlay.appendChild(label);
+    root.appendChild(overlay);
+  }
+}
+function leave(e){
+  activeTargets.delete(e.target);
+  if(e.relatedTarget && root.contains(e.relatedTarget) && activeTargets.size===0)
+    report.boundaryErrors.push("delegated target set emptied while inside root");
+  if(activeTargets.size===0 && overlay){ overlay.remove(); overlay=null; }
+}
+const capture=async e=>{
+  if(!e.dataTransfer)return;
+  const dt=e.dataTransfer;
+  const items=Array.from(dt.items);
+  const id=n=>n?(n.id||n.nodeName):null;
+  report.events.push({type:e.type, at:performance.now(), trusted:e.isTrusted,
+    mouseEvent:e instanceof MouseEvent, dragEvent:e instanceof DragEvent,
+    types:Array.from(dt.types), itemCount:items.length, fileCount:dt.files.length,
+    target:id(e.target), related:id(e.relatedTarget), clientX:e.clientX,clientY:e.clientY,
+    effectAllowed:dt.effectAllowed, dropEffect:dt.dropEffect,
+    itemTypes:items.map(i=>({kind:i.kind,type:i.type}))});
+  if(e.type!=="drop"){
+    if(dt.files.length || items.some(i=>i.getAsFile()!==null ||
+        (typeof i.webkitGetAsEntry==="function" && i.webkitGetAsEntry()!==null)))
+      report.protectedErrors.push("file exposed during "+e.type);
+    if(e.type==="dragenter" && e.target.id==="overlay")report.overlaySeen=true;
+    return;
+  }
+  try{
+    const direct=Array.from(dt.files);
+    // Real applications often read item-based APIs synchronously, then process asynchronously.
+    const viaItems=items.filter(i=>i.kind==="file").map(i=>i.getAsFile());
+    const entryPromises=items.map(i=>{
+      if(typeof i.webkitGetAsEntry!=="function")return null;
+      const entry=i.webkitGetAsEntry();
+      if(!entry || !entry.isFile)throw new Error("invalid file entry");
+      return new Promise((res,rej)=>entry.file(res,rej));
+    });
+    report.entrySupported=entryPromises.every(p=>p!==null);
+    if(viaItems.length!==direct.length || viaItems.some(f=>!(f instanceof File)))
+      throw new Error("DataTransferItem.getAsFile failed");
+    const inspect=async f=>({name:f.name,type:f.type,size:f.size,bytes:Array.from(new Uint8Array(await f.arrayBuffer()))});
+    report.files=await Promise.all(direct.map(inspect));
+    report.itemFiles=await Promise.all(viaItems.map(inspect));
+    if(report.entrySupported)report.entryFiles=await Promise.all((await Promise.all(entryPromises)).map(inspect));
+    for(const f of viaItems){
+      const read=await new Promise((res,rej)=>{
+        const reader=new FileReader();
+        reader.onload=()=>res(Array.from(new Uint8Array(reader.result)));
+        reader.onerror=()=>rej(reader.error);
+        reader.readAsArrayBuffer(f);
+      });
+      const raw=await (await fetch("/native-raw/"+encodeURIComponent(f.name),{method:"POST",body:f})).json();
+      const form=new FormData();form.append("file",f);
+      const multipart=await (await fetch("/native-form/"+encodeURIComponent(f.name),{method:"POST",body:form})).json();
+      const xhr=await new Promise((res,rej)=>{
+        const x=new XMLHttpRequest();x.open("POST","/native-xhr/"+encodeURIComponent(f.name));
+        x.onload=()=>{try{res(JSON.parse(x.responseText));}catch(e){rej(e);}};
+        x.onerror=()=>rej(new Error("XHR failed"));x.send(f);
+      });
+      report.uploads.push({name:f.name,read,raw,multipart,xhr});
+    }
+    report.done=true;
+  }catch(e){report.error=String(e);report.done=true;}
+};
+for(const type of ["dragenter","dragover","dragleave","drop"])
+  document.addEventListener(type,capture,true);
+// Use delegated bubbling handlers, not direct listeners on the hit-tested element.
+root.addEventListener("dragenter",e=>{e.preventDefault();enter(e);});
+root.addEventListener("dragover",e=>{e.preventDefault();e.dataTransfer.dropEffect="copy";});
+root.addEventListener("dragleave",leave);
+root.addEventListener("drop",e=>{e.preventDefault();activeTargets.clear();if(overlay){overlay.remove();overlay=null;}});
+</script>
