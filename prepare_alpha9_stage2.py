@@ -87,6 +87,8 @@ impl std::fmt::Debug for ExternalFileDragItem {
         client_point: Point2D<i32, style_traits::CSSPixel>,
         page_point: Point2D<i32, style_traits::CSSPixel>,
         modifiers: keyboard_types::Modifiers,
+        related_target: Option<&crate::dom::eventtarget::EventTarget>,
+        point_in_target: Option<Point2D<f32, style_traits::CSSPixel>>,
     ) -> DomRoot<DragEvent> {
         let event = reflect_dom_object_with_proto(
             cx,
@@ -97,20 +99,25 @@ impl std::fmt::Debug for ExternalFileDragItem {
             window,
             None,
         );
+        let cancelable = if event_type == *"dragleave" {
+            EventCancelable::NotCancelable
+        } else {
+            EventCancelable::Cancelable
+        };
         event.mouseevent.initialize_mouse_event(
             event_type,
             EventBubbles::Bubbles,
-            EventCancelable::Cancelable,
+            cancelable,
             Some(window),
             0,
             client_point,
             client_point,
             page_point,
             modifiers,
-            embedder_traits::MouseButton::None,
+            embedder_traits::MouseButton::Primary,
             MouseButtons::empty(),
-            None,
-            None,
+            related_target,
+            point_in_target,
         );
         event.upcast::<Event>().set_composed(true);
         event
@@ -126,12 +133,17 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     }
 
     pub(crate) fn data_store(&self)''', 'initialize external copy operation')
+    edit(root, TRANSFER, 'VALID_EFFECTS_ALLOWED.contains(&&*value.str())\n        {\n            *self.drop_effect.borrow_mut() = value.traced();',
+        'VALID_EFFECTS_ALLOWED.contains(&&*value.str())\n        {\n            *self.effect_allowed.borrow_mut() = value.traced();',
+        'fix effectAllowed setter writing dropEffect')
     edit(root, HANDLER, '    current_hover_target: MutNullableDom<Element>,',
         '''    current_hover_target: MutNullableDom<Element>,
-    external_drag_target: MutNullableDom<Element>,''', 'external drag target field')
+    external_drag_target: MutNullableDom<Element>,
+    external_drag_accepted: Cell<bool>,''', 'external drag target and negotiated operation')
     edit(root, HANDLER, '            current_hover_target: Default::default(),',
         '''            current_hover_target: Default::default(),
-            external_drag_target: Default::default(),''', 'initialize external drag target')
+            external_drag_target: Default::default(),
+            external_drag_accepted: Cell::new(false),''', 'initialize external drag target')
     edit(root, HANDLER, '                InputEvent::MouseButton(mouse_button_event) => {',
         '''                InputEvent::ExternalFileDrop { phase, ref files, .. } => {
                     self.handle_external_file_drop(cx, &event, phase, files)
@@ -157,6 +169,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         let client = hit.as_ref().map_or(Point2D::zero(), |hit| hit.point_in_frame.to_i32());
         let page = hit.as_ref().map_or(Point2D::zero(), |hit|
             hit.point_relative_to_initial_containing_block.to_i32());
+        let point_in_target = hit.as_ref().map(|hit| hit.point_in_node);
         let target = if phase == ExternalFileDragPhase::Leave {
             None
         } else {
@@ -183,40 +196,58 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         };
         let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&protected));
         transfer.set_external_copy_effect();
-        let fire = |cx: &mut JSContext, kind: &str, element: &Element, data: &DataTransfer| {
+        let fire = |cx: &mut JSContext, kind: &str, element: &Element,
+                    data: &DataTransfer, related: Option<&Element>| {
             let event = DragEvent::new_for_external_drop(cx, &self.window, kind.into(),
-                data, client, page, input_event.active_keyboard_modifiers);
+                data, client, page, input_event.active_keyboard_modifiers,
+                related.map(|element| element.upcast()), point_in_target);
             let event = event.upcast::<Event>();
             event.fire(cx, element.upcast());
             InputEventResult::from(event.flags())
         };
-        if old != target {
-            if let Some(old) = old.as_deref() {
-                fire(cx, "dragleave", old, &transfer);
-            }
+        let changed = old != target;
+        if changed {
+            self.external_drag_accepted.set(false);
+            // HTML drag-and-drop changes target by entering the new element first,
+            // then leaving the previous one. Both events carry the opposite target.
+            // Leaving first temporarily empties delegated drop-zone target sets and
+            // can remove an overlay before the new target is entered.
             self.external_drag_target.set(target.as_deref());
             if let Some(target) = target.as_deref() {
-                fire(cx, "dragenter", target, &transfer);
+                fire(cx, "dragenter", target, &transfer, old.as_deref());
+            }
+            if let Some(old) = old.as_deref() {
+                fire(cx, "dragleave", old, &transfer, target.as_deref());
             }
         }
         let Some(target) = target.as_deref() else {
+            self.external_drag_accepted.set(false);
             let _ = protected.borrow_mut().take();
             return InputEventResult::default();
         };
-        let over = fire(cx, "dragover", target, &transfer);
-        let accepted = over.contains(InputEventResult::DefaultPrevented) &&
-            transfer.DropEffect().to_string() != "none";
+        // The release uses the last negotiated operation instead of synthesizing
+        // one more dragover on an unchanged target immediately before drop.
+        let over = if phase != ExternalFileDragPhase::Drop || changed {
+            let over = fire(cx, "dragover", target, &transfer, None);
+            self.external_drag_accepted.set(over.contains(InputEventResult::DefaultPrevented) &&
+                transfer.DropEffect().to_string() != "none");
+            over
+        } else {
+            InputEventResult::default()
+        };
+        let accepted = self.external_drag_accepted.get();
         let _ = protected.borrow_mut().take();
         if phase != ExternalFileDragPhase::Drop {
             return over;
         }
         self.external_drag_target.set(None);
+        self.external_drag_accepted.set(false);
         if !accepted {
             let Some(store) = make_store(Mode::Protected) else {
                 return InputEventResult::DispatchFailed;
             };
             let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&store));
-            fire(cx, "dragleave", target, &transfer);
+            fire(cx, "dragleave", target, &transfer, None);
             let _ = store.borrow_mut().take();
             return InputEventResult::default();
         }
@@ -226,7 +257,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         };
         let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&readable));
         transfer.set_external_copy_effect();
-        let result = fire(cx, "drop", target, &transfer);
+        let result = fire(cx, "drop", target, &transfer, None);
         let _ = readable.borrow_mut().take();
         result
     }
