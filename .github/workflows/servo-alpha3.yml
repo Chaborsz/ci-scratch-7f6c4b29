@@ -1,4 +1,4 @@
-name: Servo alpha.9 R3 real Windows OLE drag
+name: Servo alpha.9 R4 delegated native file uploads
 on:
   push:
     branches: [ci/servo-alpha9-native-drop]
@@ -97,7 +97,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r3-svg-regressions
+          name: servo-alpha9-r4-svg-regressions
           path: r2-results/
           if-no-files-found: warn
           retention-days: 1
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r3-compatibility-results
+          name: servo-alpha9-r4-compatibility-results
           path: alpha4-results/
           if-no-files-found: warn
           retention-days: 1
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r3-upload-results
+          name: servo-alpha9-r4-upload-results
           path: |
             alpha8-upload-results/report.json
             alpha8-upload-results/servo.log
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r3-drag-results
+          name: servo-alpha9-r4-drag-results
           path: |
             alpha9-results/report.json
             alpha9-results/servo.log
@@ -149,16 +149,31 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r3-native-results
+          name: servo-alpha9-r4-native-results
           path: |
             alpha9-native-results/report.json
             alpha9-native-results/servo.log
             alpha9-native-results/ole.log
           if-no-files-found: warn
           retention-days: 3
+      - name: Delegated overlay and actual native file upload gate
+        shell: pwsh
+        run: |
+          python diagnostics/gate_alpha9_delegated.py
+          if ($LASTEXITCODE -ne 0) { throw 'Delegated native upload gate failed' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: servo-alpha9-r4-delegated-results
+          path: |
+            alpha9-delegated-results/report.json
+            alpha9-delegated-results/servo.log
+            alpha9-delegated-results/ole.log
+          if-no-files-found: warn
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha9-r3-windows-engine
+          name: servo-alpha9-r4-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
