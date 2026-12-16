@@ -12,7 +12,7 @@ checksum = "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d"
 archive = urllib.request.urlopen(
     "https://static.crates.io/crates/winit/winit-0.30.13.crate", timeout=90).read()
 assert hashlib.sha256(archive).hexdigest() == checksum, "Winit crate integrity mismatch"
-vendor = root / "vendor-cgp"
+vendor = root.parent / "vendor-cgp"
 vendor.mkdir(exist_ok=True)
 with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
     tar.extractall(vendor, filter="data")
@@ -160,7 +160,7 @@ edit(p, '''            assert_eq!(unsafe { RegisterDragDrop(win.window, handler_
             assert_eq!(registration, S_OK);''')
 # Use local patch for every Winit consumer, not just ServoShell.
 p=root / "Cargo.toml"
-edit(p, "[patch.crates-io]\n", '[patch.crates-io]\nwinit = { path = "vendor-cgp/winit-0.30.13" }\n')
+edit(p, "[patch.crates-io]\n", '[patch.crates-io]\nwinit = { path = "../vendor-cgp/winit-0.30.13" }\n')
 p=root / "Cargo.lock"
 edit(p, f'name = "winit"\nversion = "0.30.13"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "{checksum}"\n',
         'name = "winit"\nversion = "0.30.13"\n')
