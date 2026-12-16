@@ -17,6 +17,8 @@ APP = 'ports/servoshell/desktop/app.rs'
 LOOP = 'ports/servoshell/desktop/event_loop.rs'
 SHELL_TRACING = 'ports/servoshell/desktop/tracing.rs'
 PREFS = 'components/config/prefs.rs'
+INPUT = 'components/script/dom/html/form_controls/htmlinputelement.rs'
+ITEM = 'components/script/dom/datatransfer/datatransferitem.rs'
 BASE = {
     EVENTS: '4d6611dc09c54211de23cbf39e5aa7a57f01df91',
     HANDLER: 'fcc97a41000b3b59ff639b77926a45072dead2a6',
@@ -27,6 +29,8 @@ BASE = {
     LOOP: '9051c80f60993b6d2e80d083f12ac75564c4eea1',
     SHELL_TRACING: '7b62b64e43398d133a287d9f24ff1a1d422609a4',
     PREFS: '290d7348de7dda3372efbbea0311cf065e0d3d38',
+    INPUT: 'fb89f11250db670735e77961d779360e669e07f7',
+    ITEM: '377baa3b7798997b7078622b2b9f2e1f439eb431',
 }
 
 def edit(root, path, old, new, label):
@@ -54,6 +58,24 @@ def main(destination):
         phase: ExternalFileDragPhase,
         files: Vec<ExternalFileDragItem>,
     },''', 'external file input variant')
+    edit(root, EVENTS, '/// An input event that is sent from the embedder to Servo.',
+        '''/// Opt-in, local-only native drag trace. Callers supply fixed stage labels
+/// and boolean/count metadata only, never paths, URLs, names or file bytes.
+pub fn external_drag_trace(stage: &str, detail: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    static TRACE_PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    let Some(path) = TRACE_PATH.get_or_init(|| std::env::var_os("CGP_NATIVE_DROP_TRACE")
+        .filter(|p| !p.is_empty()).map(std::path::PathBuf::from)) else {
+        return;
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else {
+        return;
+    };
+    let line = format!("{} {} {}\\n", std::process::id(), stage, detail);
+    let _ = file.write_all(line.as_bytes());
+}
+
+/// An input event that is sent from the embedder to Servo.''', 'opt-in redacted native drag trace')
     edit(root, EVENTS, '/// An input event that is sent from the embedder to Servo.',
         '''#[derive(Clone, Copy, Debug, Deserialize, MallocSizeOf, PartialEq, Serialize)]
 pub enum ExternalFileDragPhase {
@@ -141,6 +163,44 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
     edit(root, TRANSFER, 'VALID_EFFECTS_ALLOWED.contains(&&*value.str())\n        {\n            *self.drop_effect.borrow_mut() = value.traced();',
         'VALID_EFFECTS_ALLOWED.contains(&&*value.str())\n        {\n            *self.effect_allowed.borrow_mut() = value.traced();',
         'fix effectAllowed setter writing dropEffect')
+    edit(root, INPUT, '    pub(crate) fn handle_file_picker_response(',
+        '''    /// Default action for a trusted operating-system file drop on this input.
+    /// The event handler calls this only when the page did not cancel the drop.
+    pub(crate) fn accepts_native_file_drop(&self, count: usize) -> bool {
+        matches!(&*self.input_type(), InputType::File(..)) &&
+            self.is_mutable() && !self.Webkitdirectory() &&
+            count > 0 && (self.Multiple() || count == 1)
+    }
+
+    pub(crate) fn apply_native_file_drop(
+        &self,
+        cx: &mut JSContext,
+        files: &FileList,
+        count: usize,
+    ) {
+        if !self.accepts_native_file_drop(count) || files.Length() as usize != count {
+            return;
+        }
+        self.input_type().as_specific().set_files(files);
+        self.value_changed(cx, true);
+        self.fire_value_change_events(cx, ValueChangeEvents::Input | ValueChangeEvents::Change);
+    }
+
+    pub(crate) fn handle_file_picker_response(''', 'native file-input selection and trusted change events')
+    edit(root, ITEM, '        self.item_kind()?.as_file(cx, &self.global())',
+        '''        let file = self.item_kind()?.as_file(cx, &self.global());
+        if file.is_some() {
+            embedder_traits::external_drag_trace("dom.getAsFile", format_args!("ok=1"));
+        }
+        file''', 'trace successful item file retrieval without file data')
+    edit(root, ITEM, '        Some(DomRoot::upcast::<FileSystemEntry>(entry))',
+        '''        embedder_traits::external_drag_trace("dom.webkitGetAsEntry", format_args!("ok=1"));
+        Some(DomRoot::upcast::<FileSystemEntry>(entry))''', 'trace successful file entry retrieval')
+    edit(root, TRANSFER, '        FileList::new(cx, self.global().as_window(), files)',
+        '''        if !files.is_empty() {
+            embedder_traits::external_drag_trace("dom.files", format_args!("count={}", files.len()));
+        }
+        FileList::new(cx, self.global().as_window(), files)''', 'trace nonempty FileList retrieval')
     edit(root, HANDLER, '    current_hover_target: MutNullableDom<Element>,',
         '''    current_hover_target: MutNullableDom<Element>,
     external_drag_target: MutNullableDom<Element>,
@@ -181,6 +241,10 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
             hit.and_then(|hit| hit.node.inclusive_ancestors(ShadowIncluding::Yes)
                 .find_map(DomRoot::downcast::<Element>))
         };
+        if phase != ExternalFileDragPhase::Hover || target.is_none() {
+            embedder_traits::external_drag_trace("dom.route", format_args!(
+                "phase={:?} target={} count={}", phase, target.is_some(), files.len()));
+        }
         let old = self.external_drag_target.get();
         let make_store = |mode| {
             let mut store = DragDataStore::new();
@@ -230,12 +294,30 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
             let _ = protected.borrow_mut().take();
             return InputEventResult::default();
         };
+        // File inputs are native default drop targets even when no script
+        // listener calls preventDefault. Find only the actual hit ancestor.
+        let default_input = target.upcast::<Node>().inclusive_ancestors(ShadowIncluding::Yes)
+            .find_map(DomRoot::downcast::<HTMLInputElement>)
+            .filter(|input| input.accepts_native_file_drop(files.len()));
         // The release uses the last negotiated operation instead of synthesizing
         // one more dragover on an unchanged target immediately before drop.
         let over = if phase != ExternalFileDragPhase::Drop || changed {
             let over = fire(cx, "dragover", target, &transfer, None);
-            self.external_drag_accepted.set(over.contains(InputEventResult::DefaultPrevented) &&
-                transfer.DropEffect().to_string() != "none");
+            let canceled = over.contains(InputEventResult::DefaultPrevented);
+            let accepted = if canceled {
+                transfer.DropEffect().to_string() != "none"
+            } else {
+                default_input.is_some()
+            };
+            self.external_drag_accepted.set(accepted);
+            if changed || phase == ExternalFileDragPhase::Drop || !accepted {
+                let listener = target.upcast::<Node>().inclusive_ancestors(ShadowIncluding::Yes)
+                    .any(|n| n.upcast::<EventTarget>().has_listeners_for(&"dragover".into())) ||
+                    self.window.upcast::<EventTarget>().has_listeners_for(&"dragover".into());
+                embedder_traits::external_drag_trace("dom.over", format_args!(
+                    "canceled={} accepted={} default_input={} listener={}", canceled, accepted,
+                    default_input.is_some(), listener));
+            }
             over
         } else {
             InputEventResult::default()
@@ -247,6 +329,8 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         }
         self.external_drag_target.set(None);
         self.external_drag_accepted.set(false);
+        embedder_traits::external_drag_trace("dom.release", format_args!(
+            "accepted={} count={}", accepted, files.len()));
         if !accepted {
             let Some(store) = make_store(Mode::Protected) else {
                 return InputEventResult::DispatchFailed;
@@ -263,6 +347,15 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         let transfer = DataTransfer::new(cx, &self.window, Rc::clone(&readable));
         transfer.set_external_copy_effect();
         let result = fire(cx, "drop", target, &transfer, None);
+        let canceled = result.contains(InputEventResult::DefaultPrevented);
+        if !canceled {
+            if let Some(input) = default_input {
+                let selected = transfer.Files(cx);
+                input.apply_native_file_drop(cx, &selected, files.len());
+                embedder_traits::external_drag_trace("dom.default_file_input", format_args!("count={}", files.len()));
+            }
+        }
+        embedder_traits::external_drag_trace("dom.drop", format_args!("canceled={} count={}", canceled, files.len()));
         let _ = readable.borrow_mut().take();
         result
     }
@@ -377,6 +470,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
 
     #[cfg(target_os = "windows")]
     fn external_drag_cancel(&self, window: &ServoShellWindow) {
+        servo::external_drag_trace("shell.cancel", format_args!("received=1"));
         let _ = self.external_drag_timer.borrow_mut().take();
         let paths = std::mem::take(&mut *self.external_drag_paths.borrow_mut());
         if let Some(point) = self.external_drag_point.take() &&
@@ -412,6 +506,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
 
     #[cfg(target_os = "windows")]
     fn external_drag_start(&self, window: &ServoShellWindow, path: std::path::PathBuf) {
+        servo::external_drag_trace("shell.hovered_file", format_args!("received=1"));
         let mut paths = self.external_drag_paths.borrow_mut();
         if paths.len() < 32 && !paths.contains(&path) { paths.push(path); }
         drop(paths);
@@ -436,6 +531,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
 
     #[cfg(target_os = "windows")]
     fn external_drop_queue(&self, window: &ServoShellWindow, path: std::path::PathBuf) {
+        servo::external_drag_trace("shell.dropped_file", format_args!("received=1"));
         let _ = self.external_drag_timer.borrow_mut().take();
         let mut paths = self.external_drop_paths.borrow_mut();
         if paths.is_empty() {
@@ -458,27 +554,35 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         let point = self.external_drop_point.take();
         let view = self.external_drop_view.take();
         let Some(webview) = window.active_webview() else {
+            servo::external_drag_trace("shell.reject", format_args!("no_active_view"));
             self.external_drag_cancel(window);
             return;
         };
         let rect: Rect<_, _> = webview.size().into();
+        servo::external_drag_trace("shell.flush", format_args!(
+            "count={} point={} inside={} same_view={} dialog={}", paths.len(), point.is_some(),
+            point.is_some_and(|p| rect.contains(p)), view == Some(webview.id()),
+            self.has_active_dialog_for_webview(webview.id())));
         let Some(point) = point.filter(|p| view == Some(webview.id()) && rect.contains(*p) &&
             !self.has_active_dialog_for_webview(webview.id())) else {
             self.external_drag_cancel(window);
             return;
         };
         let files = Self::external_drag_items(&paths, true);
+        servo::external_drag_trace("shell.read", format_args!("count={}", files.len()));
         if files.is_empty() {
             self.external_drag_cancel(window);
             return;
         }
         self.external_drag_paths.borrow_mut().clear();
         self.external_drag_point.set(None);
+        let count = files.len();
         webview.notify_input_event(InputEvent::ExternalFileDrop {
             point: point.into(),
             phase: servo::ExternalFileDragPhase::Drop,
             files,
         });
+        servo::external_drag_trace("shell.forward", format_args!("count={}", count));
     }
 
     /// Helper function to handle mouse move events.''', 'Windows hover polling, grouped release and cleanup')
@@ -504,7 +608,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         // Handle the event
         let mut consumed = false;''', 'native drag enter, cancel and release')
 
-    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING, APP, LOOP, SHELL_TRACING, PREFS}
+    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING, APP, LOOP, SHELL_TRACING, PREFS, INPUT, ITEM}
     git(root, 'add', '--', *sorted(touched))
     git(root, 'diff', '--cached', '--check')
     check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), before | touched, 'stage 2 paths')
