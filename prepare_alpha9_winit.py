@@ -165,3 +165,121 @@ p=root / "Cargo.lock"
 edit(p, f'name = "winit"\nversion = "0.30.13"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "{checksum}"\n',
         'name = "winit"\nversion = "0.30.13"\n')
 print("PASS: exact Winit crate checksum and Win32 OLE fixes, locked local source")
+
+# R8: optional legacy Explorer receiver. Never change UIPI or message filters.
+# Use either IDropTarget or DragAcceptFiles, never both on the same window.
+p = crate / "src/platform_impl/windows/window.rs"
+edit(p, '''        let file_drop_handler = if self.attributes.platform_specific.drag_and_drop {''',
+        '''        let cgp_legacy_drop = self.attributes.platform_specific.drag_and_drop &&
+            std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy");
+        if cgp_legacy_drop {
+            unsafe { windows_sys::Win32::UI::Shell::DragAcceptFiles(win.window, 1) };
+            super::drop_handler::cgp_ole_trace("legacy_register", format_args!("enabled=1"));
+        }
+        let file_drop_handler = if self.attributes.platform_specific.drag_and_drop && !cgp_legacy_drop {''')
+edit(p, '''            _file_drop_handler: file_drop_handler,''',
+        '''            _file_drop_handler: file_drop_handler,
+            cgp_legacy_drop,''')
+p = crate / "src/platform_impl/windows/event_loop.rs"
+edit(p, '''    pub _file_drop_handler: Option<FileDropHandler>,''',
+        '''    pub _file_drop_handler: Option<FileDropHandler>,
+    pub cgp_legacy_drop: bool,''')
+edit(p, '''impl WindowData {
+    fn send_event''',
+        '''// The Win32 release coordinate is in physical client pixels.
+std::thread_local! {
+    static CGP_LEGACY_DROP_POINT: Cell<Option<(isize, i32, i32)>> = const { Cell::new(None) };
+}
+
+/// Take the last legacy drop position for this window on the UI thread.
+pub fn take_cgp_legacy_drop_point(hwnd: isize) -> Option<(i32, i32)> {
+    CGP_LEGACY_DROP_POINT.with(|point| {
+        let (owner, x, y) = point.get()?;
+        if owner != hwnd { return None; }
+        point.set(None);
+        Some((x, y))
+    })
+}
+
+impl WindowData {
+    fn send_event''')
+edit(p, '''        WM_DESTROY => {
+            use crate::event::WindowEvent::Destroyed;
+            unsafe { RevokeDragDrop(window) };''',
+        '''        // Legacy path only: Windows supplies ownership of a WM_DROPFILES HDROP.
+        // Unlike OLE GetData, this handle is released using DragFinish.
+        windows_sys::Win32::UI::WindowsAndMessaging::WM_DROPFILES if userdata.cgp_legacy_drop => {
+            use std::os::windows::ffi::OsStringExt;
+            use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, DragQueryPoint, HDROP};
+            let hdrop = wparam as HDROP;
+            if hdrop != 0 {
+                let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+                let client = unsafe { DragQueryPoint(hdrop, &mut point) } != 0;
+                let count = unsafe { DragQueryFileW(hdrop, 0xffffffff, std::ptr::null_mut(), 0) };
+                super::drop_handler::cgp_ole_trace("legacy_drop", format_args!(
+                    "client={} count={}", client, count));
+                let mut paths = Vec::new();
+                if client {
+                    for i in 0..count.min(32) {
+                        let n = unsafe { DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) };
+                        if n == 0 || n > 32767 { continue; }
+                        let mut wide = vec![0u16; n as usize + 1];
+                        let copied = unsafe { DragQueryFileW(hdrop, i, wide.as_mut_ptr(), n + 1) };
+                        if copied != n { continue; }
+                        paths.push(std::path::PathBuf::from(std::ffi::OsString::from_wide(&wide[..n as usize])));
+                    }
+                }
+                unsafe { DragFinish(hdrop) };
+                if !paths.is_empty() {
+                    CGP_LEGACY_DROP_POINT.with(|p| p.set(Some((window as isize, point.x, point.y))));
+                    for path in paths {
+                        userdata.send_event(Event::WindowEvent {
+                            window_id: RootWindowId(WindowId(window)),
+                            event: WindowEvent::DroppedFile(path),
+                        });
+                    }
+                }
+            }
+            result = ProcResult::Value(0);
+        },
+        WM_DESTROY => {
+            use crate::event::WindowEvent::Destroyed;
+            if userdata.cgp_legacy_drop {
+                unsafe { windows_sys::Win32::UI::Shell::DragAcceptFiles(window, 0) };
+                CGP_LEGACY_DROP_POINT.with(|p| {
+                    if p.get().is_some_and(|(owner, _, _)| owner == window as isize) { p.set(None); }
+                });
+            } else {
+                unsafe { RevokeDragDrop(window) };
+            }''')
+p = crate / "src/platform_impl/windows/mod.rs"
+edit(p, "mod event_loop;\n", "mod event_loop;\npub use event_loop::take_cgp_legacy_drop_point;\n")
+p = crate / "src/platform/windows.rs"
+edit(p, "/// Window Handle type used by Win32 API\n",
+        '''/// Retrieve the physical client release position of an opt-in legacy file drop.
+pub fn take_cgp_legacy_drop_point(hwnd: isize) -> Option<(i32, i32)> {
+    crate::platform_impl::take_cgp_legacy_drop_point(hwnd)
+}
+
+/// Window Handle type used by Win32 API
+''')
+p = root / "ports/servoshell/desktop/headed_window.rs"
+edit(p, '''        servo::external_drag_trace("shell.ready", format_args!("r5=1 app_mode={}",
+            std::env::var("CGP_APP_MODE").as_deref() == Ok("1")));''',
+        '''        servo::external_drag_trace("shell.ready", format_args!("r8=1 app_mode={} legacy={}",
+            std::env::var("CGP_APP_MODE").as_deref() == Ok("1"),
+            std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy")));''')
+edit(p, '''            self.external_drop_point.set(self.external_cursor_point());''',
+        '''            let point = if std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy") {
+                self.winit_window.window_handle().ok().and_then(|h| {
+                    let RawWindowHandle::Win32(h) = h.as_raw() else { return None; };
+                    let (x, y) = winit::platform::windows::take_cgp_legacy_drop_point(h.hwnd.get())?;
+                    let mut point = Point2D::<f32, DevicePixel>::new(x as f32, y as f32);
+                    point.y -= (self.toolbar_height() * self.hidpi_scale_factor()).0;
+                    Some(point)
+                })
+            } else {
+                self.external_cursor_point()
+            };
+            self.external_drop_point.set(point);''')
+print("PASS: opt-in legacy Win32 drop receiver, actual release coordinates, unchanged security filters")
