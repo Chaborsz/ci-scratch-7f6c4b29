@@ -16,6 +16,7 @@ TRACING = 'components/constellation/tracing.rs'
 APP = 'ports/servoshell/desktop/app.rs'
 LOOP = 'ports/servoshell/desktop/event_loop.rs'
 SHELL_TRACING = 'ports/servoshell/desktop/tracing.rs'
+PREFS = 'components/config/prefs.rs'
 BASE = {
     EVENTS: '4d6611dc09c54211de23cbf39e5aa7a57f01df91',
     HANDLER: 'fcc97a41000b3b59ff639b77926a45072dead2a6',
@@ -25,6 +26,7 @@ BASE = {
     APP: '45ae22d45e8bf028dc28af40ad94e8ee197eed64',
     LOOP: '9051c80f60993b6d2e80d083f12ac75564c4eea1',
     SHELL_TRACING: '7b62b64e43398d133a287d9f24ff1a1d422609a4',
+    PREFS: '290d7348de7dda3372efbbea0311cf065e0d3d38',
 }
 
 def edit(root, path, old, new, label):
@@ -37,6 +39,9 @@ def main(destination):
     before = set(git(root, 'diff', '--cached', '--name-only').splitlines())
     for path, sha in BASE.items():
         check(git(root, 'hash-object', path), sha, 'exact base ' + path)
+    edit(root, PREFS, '            dom_entries_api_enabled: false,',
+        '            dom_entries_api_enabled: true,',
+        'enable native File and Directory Entries API for delegated upload consumers')
     edit(root, TRACING, '                InputEvent::EditingAction(..) => target_variant!("EditingAction"),',
         '''                InputEvent::EditingAction(..) => target_variant!("EditingAction"),
                 InputEvent::ExternalFileDrop { .. } => target_variant!("ExternalFileDrop"),''',
@@ -499,7 +504,7 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
         // Handle the event
         let mut consumed = false;''', 'native drag enter, cancel and release')
 
-    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING, APP, LOOP, SHELL_TRACING}
+    touched = {EVENTS, HANDLER, DRAG, SHELL, CARGO, TRANSFER, TRACING, APP, LOOP, SHELL_TRACING, PREFS}
     git(root, 'add', '--', *sorted(touched))
     git(root, 'diff', '--cached', '--check')
     check(set(git(root, 'diff', '--cached', '--name-only').splitlines()), before | touched, 'stage 2 paths')
