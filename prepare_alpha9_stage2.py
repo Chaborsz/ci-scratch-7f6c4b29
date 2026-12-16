@@ -396,6 +396,11 @@ impl DragEventMethods<crate::DomTypeHolder> for DragEvent {''', 'native trusted 
                 }
             },
             AppEvent::RequestRepaint(window_id) => {''', 'route native drag loop messages')
+    edit(root, SHELL, '        debug!("Created window {:?}", winit_window.id());',
+        '''        #[cfg(target_os = "windows")]
+        servo::external_drag_trace("shell.ready", format_args!("r5=1 app_mode={}",
+            std::env::var("CGP_APP_MODE").as_deref() == Ok("1")));
+        debug!("Created window {:?}", winit_window.id());''', 'native trace startup marker')
     edit(root, SHELL, '    tooltip_timer: TooltipTimer,',
         '''    tooltip_timer: TooltipTimer,
     #[cfg(target_os = "windows")]
