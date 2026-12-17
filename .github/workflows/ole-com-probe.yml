@@ -1,4 +1,4 @@
-name: Native COM vs Winit diagnostic
+name: Native COM vs Winit diagnostic R2 - isolated desktops
 on:
   push:
     branches: [ci/servo-alpha9-native-drop]
@@ -12,6 +12,10 @@ jobs:
     if: ${{ github.event.repository.private == false }}
     runs-on: windows-2022
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [winit-com, win32-com]
     steps:
       - uses: actions/checkout@v4
       - name: Compile shared COM probe
@@ -22,13 +26,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'lock failed' }
           cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { throw 'probe compilation failed' }
-      - name: Test both real Explorer routes
+      - name: Test real Explorer route on isolated desktop
         shell: pwsh
+        env:
+          CGP_TEST_MODE: ${{ matrix.mode }}
         run: |
           $ErrorActionPreference='Stop'
           $dir=(Resolve-Path diagnostics/ole-com-probe).Path
           $exe=Join-Path $dir 'target/release/cgp-ole-com-probe.exe'
-          foreach ($mode in @('winit-com','win32-com')) {
+          foreach ($mode in @($env:CGP_TEST_MODE)) {
             $log=Join-Path $dir 'COM-Probe.log'
             Remove-Item $log -ErrorAction SilentlyContinue
             $source=New-Item -ItemType Directory -Force (Join-Path $dir ('fixture-'+$mode))
@@ -45,6 +51,7 @@ jobs:
                 if ($p.HasExited) { throw "Probe exited: $mode" }
                 Start-Sleep -Milliseconds 250
               }
+              if (!(Test-Path $log) -or ((Get-Content $log -Raw) -notmatch ('ready mode='+$mode))) { throw "Probe readiness failed: $mode" }
               powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File diagnostics/alpha9_explorer_drag.ps1 -TargetPid $p.Id -File1 $file
               if ($LASTEXITCODE -ne 0) { throw "Explorer source failed: $mode" }
               $events=Get-Content $log -Raw
@@ -70,12 +77,12 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ole-com-probe-results
+          name: ole-com-probe-results-${{ matrix.mode }}
           path: diagnostics/ole-com-probe/*.log
           retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
-          name: cgp-ole-com-probe-win-x64
+          name: cgp-ole-com-probe-win-x64-${{ matrix.mode }}
           path: diagnostics/ole-com-probe/package/
           if-no-files-found: error
           retention-days: 3
