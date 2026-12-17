@@ -1,0 +1,72 @@
+name: Standalone Winit OLE diagnostic
+on:
+  push:
+    branches: [ci/servo-alpha9-native-drop]
+    paths:
+      - '.github/workflows/winit-ole-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare exact Winit receiver
+        run: python diagnostics/prepare_winit_probe.py
+      - name: Compile standalone probe
+        shell: pwsh
+        working-directory: winit-probe
+        run: |
+          cargo generate-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'lock failed' }
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { throw 'probe compilation failed' }
+      - name: Validate actual Explorer drag
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=(Resolve-Path winit-probe).Path
+          $env:CGP_NATIVE_DROP_TRACE=Join-Path $dir 'Winit-OLE-Native.log'
+          Remove-Item Env:CGP_NATIVE_DROP_MODE -ErrorAction SilentlyContinue
+          $source=New-Item -ItemType Directory -Force (Join-Path $dir 'fixture')
+          $file=Join-Path $source.FullName 'probe-fixture.txt'
+          [IO.File]::WriteAllText($file,'fixture')
+          $p=Start-Process (Join-Path $dir 'target/release/cgp-winit-ole-probe.exe') -WorkingDirectory $dir -PassThru
+          try {
+            for ($i=0; $i -lt 60; $i++) {
+              if (Test-Path (Join-Path $dir 'Winit-Probe.log')) { break }
+              if ($p.HasExited) { throw 'Probe exited' }
+              Start-Sleep -Milliseconds 250
+            }
+            powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File diagnostics/alpha9_explorer_drag.ps1 -TargetPid $p.Id -File1 $file
+            if ($LASTEXITCODE -ne 0) { throw 'Explorer drag failed' }
+            $events=Get-Content (Join-Path $dir 'Winit-Probe.log') -Raw
+            $native=Get-Content $env:CGP_NATIVE_DROP_TRACE -Raw
+            if ($events -notmatch 'HoveredFile' -or $events -notmatch 'DroppedFile' -or $native -notmatch 'ole.enter' -or $native -notmatch 'ole.drop_result valid=true') { throw 'Probe did not receive native OLE events' }
+            Write-Output 'PASS: standalone Winit received real Explorer OLE events'
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id }
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: winit-ole-probe-results
+          path: |
+            winit-probe/Winit-Probe.log
+            winit-probe/Winit-OLE-Native.log
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cgp-winit-ole-probe-win-x64
+          path: |
+            winit-probe/target/release/cgp-winit-ole-probe.exe
+            winit-probe/START-WINIT-PROBE.cmd
+            winit-probe/Cargo.lock
+          if-no-files-found: error
+          retention-days: 3
