@@ -444,3 +444,76 @@ edit(p, '''        #[cfg(target_os = "windows")]
                 std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("ole-late")));
         }''')
 print("PASS: R10 exact POINTL ABI and post-render OLE receiver with owned child targets")
+
+# R11: experimental hybrid mode. The established legacy-only mode is unchanged.
+# No input hooks, no message-filter exceptions, no privilege changes.
+p = crate / "src/platform_impl/windows/window.rs"
+edit(p, '''        let cgp_legacy_drop = self.attributes.platform_specific.drag_and_drop &&
+            std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy");
+        if cgp_legacy_drop {
+            unsafe { windows_sys::Win32::UI::Shell::DragAcceptFiles(win.window, 1) };
+            super::drop_handler::cgp_ole_trace("legacy_register", format_args!("enabled=1"));
+        }
+        let file_drop_handler = if self.attributes.platform_specific.drag_and_drop && !cgp_legacy_drop {''',
+        '''        let cgp_mode = std::env::var("CGP_NATIVE_DROP_MODE");
+        let cgp_hybrid = self.attributes.platform_specific.drag_and_drop &&
+            cgp_mode.as_deref() == Ok("hybrid");
+        let cgp_legacy_drop = self.attributes.platform_specific.drag_and_drop &&
+            (cgp_mode.as_deref() == Ok("legacy") || cgp_hybrid);
+        if cgp_legacy_drop {
+            unsafe { windows_sys::Win32::UI::Shell::DragAcceptFiles(win.window, 1) };
+            super::drop_handler::cgp_ole_trace("legacy_register", format_args!("enabled=1 hybrid={}", cgp_hybrid));
+        }
+        let file_drop_handler = if self.attributes.platform_specific.drag_and_drop && (!cgp_legacy_drop || cgp_hybrid) {''')
+edit(p, '''            if std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("ole-late") {''',
+        '''            if matches!(cgp_mode.as_deref(), Ok("ole-late" | "hybrid")) {''')
+p = crate / "src/platform_impl/windows/event_loop.rs"
+edit(p, '''    if std::env::var("CGP_NATIVE_DROP_MODE").as_deref() != Ok("ole-late") { return; }''',
+        '''    if !matches!(std::env::var("CGP_NATIVE_DROP_MODE").as_deref(), Ok("ole-late" | "hybrid")) { return; }''')
+edit(p, '''            } else {
+                if userdata.cgp_late_attempted.get() {''',
+        '''            }
+            if userdata._file_drop_handler.is_some() {
+                if userdata.cgp_late_attempted.get() {''')
+# A legacy drop carries the actual client coordinate. OLE uses its normal route.
+p = root / "ports/servoshell/desktop/headed_window.rs"
+edit(p, '''            let point = if std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy") {
+                self.winit_window.window_handle().ok().and_then(|h| {
+                    let RawWindowHandle::Win32(h) = h.as_raw() else { return None; };
+                    let (x, y) = winit::platform::windows::take_cgp_legacy_drop_point(h.hwnd.get())?;
+                    let mut point = Point2D::<f32, DevicePixel>::new(x as f32, y as f32);
+                    point.y -= (self.toolbar_height() * self.hidpi_scale_factor()).0;
+                    Some(point)
+                })
+            } else {
+                self.external_cursor_point()
+            };
+            self.external_drop_point.set(point);''',
+        '''            let mode = std::env::var("CGP_NATIVE_DROP_MODE");
+            let legacy_point = if matches!(mode.as_deref(), Ok("legacy" | "hybrid")) {
+                self.winit_window.window_handle().ok().and_then(|h| {
+                    let RawWindowHandle::Win32(h) = h.as_raw() else { return None; };
+                    let (x, y) = winit::platform::windows::take_cgp_legacy_drop_point(h.hwnd.get())?;
+                    let mut point = Point2D::<f32, DevicePixel>::new(x as f32, y as f32);
+                    point.y -= (self.toolbar_height() * self.hidpi_scale_factor()).0;
+                    Some(point)
+                })
+            } else { None };
+            let point = if mode.as_deref() == Ok("legacy") || legacy_point.is_some() {
+                legacy_point
+            } else {
+                self.external_cursor_point()
+            };
+            servo::external_drag_trace("shell.drop_source", format_args!("legacy={}", legacy_point.is_some()));
+            self.external_drop_point.set(point);''')
+edit(p, '''            servo::external_drag_trace("shell.ready", format_args!("r10=1 app_mode={} legacy={} late={}",
+                std::env::var("CGP_APP_MODE").as_deref() == Ok("1"),
+                std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy"),
+                std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("ole-late")));''',
+        '''            let mode = std::env::var("CGP_NATIVE_DROP_MODE");
+            servo::external_drag_trace("shell.ready", format_args!("r11=1 app_mode={} legacy={} late={} hybrid={}",
+                std::env::var("CGP_APP_MODE").as_deref() == Ok("1"),
+                matches!(mode.as_deref(), Ok("legacy" | "hybrid")),
+                matches!(mode.as_deref(), Ok("ole-late" | "hybrid")),
+                mode.as_deref() == Ok("hybrid")));''')
+print("PASS: R11 experimental hybrid registration and source-specific release coordinates")
