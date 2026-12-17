@@ -312,6 +312,7 @@ edit(p, '''            cgp_legacy_drop,
             userdata_removed:''',
         '''            cgp_legacy_drop,
             cgp_late_attempted: Cell::new(false),
+            cgp_late_registered: Cell::new(false),
             cgp_late_children: std::cell::RefCell::new(Vec::new()),
             userdata_removed:''')
 p = crate / "src/platform_impl/windows/event_loop.rs"
@@ -319,6 +320,7 @@ edit(p, '''    pub cgp_legacy_drop: bool,
     pub userdata_removed:''',
         '''    pub cgp_legacy_drop: bool,
     pub cgp_late_attempted: Cell<bool>,
+    pub cgp_late_registered: Cell<bool>,
     pub cgp_late_children: std::cell::RefCell<Vec<HWND>>,
     pub userdata_removed:''')
 edit(p, '''impl WindowData {
@@ -348,6 +350,7 @@ pub unsafe fn activate_cgp_late_ole(hwnd: isize) {
     let hr = unsafe { RegisterDragDrop(hwnd, target) };
     cgp_ole_trace("late_register", format_args!("hresult={:#010x}", hr as u32));
     if hr != 0 { return; }
+    data.cgp_late_registered.set(true);
     unsafe extern "system" fn collect(child: HWND, context: LPARAM) -> i32 {
         let children = unsafe { &mut *(context as *mut Vec<HWND>) };
         if children.len() >= 64 { return 0; }
@@ -401,7 +404,9 @@ edit(p, '''            } else {
                         }
                     }
                 }
-                unsafe { RevokeDragDrop(window) };
+                if !userdata.cgp_late_attempted.get() || userdata.cgp_late_registered.get() {
+                    unsafe { RevokeDragDrop(window) };
+                }
             }
             userdata.send_event(Event::WindowEvent {
                 window_id: RootWindowId(WindowId(window)),
