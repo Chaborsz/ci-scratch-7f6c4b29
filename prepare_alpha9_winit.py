@@ -517,3 +517,42 @@ edit(p, '''            servo::external_drag_trace("shell.ready", format_args!("r
                 matches!(mode.as_deref(), Ok("ole-late" | "hybrid")),
                 mode.as_deref() == Ok("hybrid")));''')
 print("PASS: R11 experimental hybrid registration and source-specific release coordinates")
+
+# R12: don't advertise legacy WM_DROPFILES in pure OLE modes.
+# Winit 0.30.13 adds WS_EX_ACCEPTFILES unconditionally in to_window_styles,
+# even when its window attributes disable drag_and_drop. Style recomputation
+# during resize/visibility changes must also preserve the chosen receiver.
+p = crate / "src/platform_impl/windows/window_state.rs"
+edit(p, "        let mut style_ex = WS_EX_WINDOWEDGE | WS_EX_ACCEPTFILES;",
+        '''        let mut style_ex = WS_EX_WINDOWEDGE;
+        if matches!(std::env::var("CGP_NATIVE_DROP_MODE").as_deref(), Ok("legacy" | "hybrid")) {
+            style_ex |= WS_EX_ACCEPTFILES;
+        }''')
+p = crate / "src/platform_impl/windows/window.rs"
+edit(p, '''                let registration = unsafe { RegisterDragDrop(win.window, handler_interface_ptr) };
+                super::drop_handler::cgp_ole_trace("register", format_args!(''',
+        '''                let registration = unsafe { RegisterDragDrop(win.window, handler_interface_ptr) };
+                let ex_style = unsafe { super::get_window_long(win.window, windows_sys::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) };
+                super::drop_handler::cgp_ole_trace("receiver_style", format_args!(
+                    "acceptfiles={}", ex_style & windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_ACCEPTFILES as isize != 0));
+                super::drop_handler::cgp_ole_trace("register", format_args!(''')
+p = crate / "src/platform_impl/windows/event_loop.rs"
+edit(p, '''    let hr = unsafe { RegisterDragDrop(hwnd, target) };
+    cgp_ole_trace("late_register", format_args!("hresult={:#010x}", hr as u32));''',
+        '''    let hr = unsafe { RegisterDragDrop(hwnd, target) };
+    let ex_style = unsafe { super::get_window_long(hwnd, windows_sys::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) };
+    cgp_ole_trace("receiver_style", format_args!("acceptfiles={}",
+        ex_style & windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_ACCEPTFILES as isize != 0));
+    cgp_ole_trace("late_register", format_args!("hresult={:#010x}", hr as u32));''')
+p = crate / "src/platform_impl/windows/drop_handler.rs"
+edit(p, '''        cgp_ole_trace("enter", format_args!("callback=1"));
+        let drop_handler = unsafe { Self::from_interface(this) };''',
+        '''        cgp_ole_trace("enter", format_args!("callback=1"));
+        let drop_handler = unsafe { Self::from_interface(this) };
+        let ex_style = unsafe { super::get_window_long(drop_handler.window, windows_sys::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) };
+        cgp_ole_trace("enter_style", format_args!("acceptfiles={}",
+            ex_style & windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_ACCEPTFILES as isize != 0));''')
+p = root / "ports/servoshell/desktop/headed_window.rs"
+edit(p, 'format_args!("r11=1 app_mode={} legacy={} late={} hybrid={}",',
+        'format_args!("r12=1 app_mode={} legacy={} late={} hybrid={}",')
+print("PASS: R12 mutually exclusive legacy style in OLE-only modes, including recomputation")
