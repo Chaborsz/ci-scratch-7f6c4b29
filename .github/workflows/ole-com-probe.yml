@@ -1,4 +1,4 @@
-name: Native COM vs Winit diagnostic R2 - isolated desktops
+name: Native COM vs Winit diagnostic R3 - isolated window style
 on:
   push:
     branches: [ci/servo-alpha9-native-drop]
@@ -18,6 +18,11 @@ jobs:
         mode: [winit-com, win32-com]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare isolated Winit style change
+        run: python diagnostics/prepare_com_style_probe.py
       - name: Compile shared COM probe
         shell: pwsh
         working-directory: diagnostics/ole-com-probe
@@ -55,6 +60,7 @@ jobs:
               powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File diagnostics/alpha9_explorer_drag.ps1 -TargetPid $p.Id -File1 $file
               if ($LASTEXITCODE -ne 0) { throw "Explorer source failed: $mode" }
               $events=Get-Content $log -Raw
+              if ($events -notmatch 'registered acceptfiles=false' -or $events -match 'resized acceptfiles=true') { throw "Legacy style unexpectedly present: $mode" }
               if ($events -notmatch 'DragEnter filedrop=true' -or $events -notmatch 'DragOver' -or $events -notmatch 'DragDrop filedrop=true') { throw "OLE callbacks missing: $mode" }
               Write-Output "PASS: $mode real Explorer OLE"
             } finally {
@@ -82,7 +88,7 @@ jobs:
           retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
-          name: cgp-ole-com-probe-win-x64-${{ matrix.mode }}
+          name: cgp-ole-com-probe-r3-win-x64-${{ matrix.mode }}
           path: diagnostics/ole-com-probe/package/
           if-no-files-found: error
           retention-days: 3
