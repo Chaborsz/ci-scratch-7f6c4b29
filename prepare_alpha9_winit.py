@@ -283,3 +283,159 @@ edit(p, '''            self.external_drop_point.set(self.external_cursor_point()
             };
             self.external_drop_point.set(point);''')
 print("PASS: opt-in legacy Win32 drop receiver, actual release coordinates, unchanged security filters")
+
+# R10: opt-in late OLE registration, after the rendering HWND and GUI exist.
+# Legacy (proven on the user's computer) and normal OLE remain unchanged.
+p = crate / "src/platform_impl/windows/definitions.rs"
+s = p.read_text(encoding="utf-8")
+assert s.count("pt: *const POINTL,") == 3, "IDropTarget ABI anchor"
+p.write_text(s.replace("pt: *const POINTL,", "pt: POINTL,"), encoding="utf-8", newline="\n")
+p = crate / "src/platform_impl/windows/drop_handler.rs"
+s = p.read_text(encoding="utf-8")
+assert s.count("_pt: *const POINTL,") == 3, "IDropTarget implementation ABI anchor"
+p.write_text(s.replace("_pt: *const POINTL,", "_pt: POINTL,"), encoding="utf-8", newline="\n")
+
+p = crate / "src/platform_impl/windows/window.rs"
+edit(p, '''            let registration = unsafe { RegisterDragDrop(win.window, handler_interface_ptr) };
+            super::drop_handler::cgp_ole_trace("register", format_args!(
+                "ole_init={:#010x} hresult={:#010x}", ole_init_result as u32, registration as u32));
+            assert_eq!(registration, S_OK);''',
+        '''            if std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("ole-late") {
+                super::drop_handler::cgp_ole_trace("late_deferred", format_args!("ole_init={:#010x}", ole_init_result as u32));
+            } else {
+                let registration = unsafe { RegisterDragDrop(win.window, handler_interface_ptr) };
+                super::drop_handler::cgp_ole_trace("register", format_args!(
+                    "ole_init={:#010x} hresult={:#010x}", ole_init_result as u32, registration as u32));
+                assert_eq!(registration, S_OK);
+            }''')
+edit(p, '''            cgp_legacy_drop,
+            userdata_removed:''',
+        '''            cgp_legacy_drop,
+            cgp_late_attempted: Cell::new(false),
+            cgp_late_children: std::cell::RefCell::new(Vec::new()),
+            userdata_removed:''')
+p = crate / "src/platform_impl/windows/event_loop.rs"
+edit(p, '''    pub cgp_legacy_drop: bool,
+    pub userdata_removed:''',
+        '''    pub cgp_legacy_drop: bool,
+    pub cgp_late_attempted: Cell<bool>,
+    pub cgp_late_children: std::cell::RefCell<Vec<HWND>>,
+    pub userdata_removed:''')
+edit(p, '''impl WindowData {
+    fn send_event''',
+        '''fn cgp_child_property() -> Vec<u16> {
+    "CGP.Servo.OleLate.Owner.20261217".encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// Only called on Winit's own UI thread with a live Winit window.
+// Never replace existing drop targets or attach to other processes/threads.
+pub unsafe fn activate_cgp_late_ole(hwnd: isize) {
+    use windows_sys::Win32::System::Ole::RegisterDragDrop;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, GetWindowThreadProcessId, IsWindowVisible, SetPropW,
+    };
+    use super::drop_handler::cgp_ole_trace;
+    if std::env::var("CGP_NATIVE_DROP_MODE").as_deref() != Ok("ole-late") { return; }
+    if unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) } != unsafe { GetCurrentThreadId() } {
+        return;
+    }
+    let ptr = unsafe { super::get_window_long(hwnd, GWL_USERDATA) } as *const WindowData;
+    let Some(data) = (unsafe { ptr.as_ref() }) else { return; };
+    let Some(handler) = data._file_drop_handler.as_ref() else { return; };
+    if data.cgp_late_attempted.replace(true) { return; }
+    let target = unsafe { &mut (*handler.data).interface as *mut _ as *mut std::ffi::c_void };
+    let hr = unsafe { RegisterDragDrop(hwnd, target) };
+    cgp_ole_trace("late_register", format_args!("hresult={:#010x}", hr as u32));
+    if hr != 0 { return; }
+    unsafe extern "system" fn collect(child: HWND, context: LPARAM) -> i32 {
+        let children = unsafe { &mut *(context as *mut Vec<HWND>) };
+        if children.len() >= 64 { return 0; }
+        children.push(child);
+        1
+    }
+    let mut children = Vec::<HWND>::new();
+    unsafe { EnumChildWindows(hwnd, Some(collect), &mut children as *mut _ as LPARAM) };
+    let count = children.len();
+    let key = cgp_child_property();
+    let mut owned = Vec::new();
+    for child in children {
+        if unsafe { GetWindowThreadProcessId(child, std::ptr::null_mut()) } != unsafe { GetCurrentThreadId() } ||
+           unsafe { IsWindowVisible(child) } == 0 {
+            continue;
+        }
+        let hr = unsafe { RegisterDragDrop(child, target) };
+        cgp_ole_trace("late_child_register", format_args!("hresult={:#010x}", hr as u32));
+        if hr == 0 {
+            // Mark only registrations made by this exact root. No stale HWND revocation.
+            if unsafe { SetPropW(child, key.as_ptr(), target as isize) } != 0 {
+                owned.push(child);
+            } else {
+                unsafe { RevokeDragDrop(child) };
+            }
+        }
+    }
+    cgp_ole_trace("late_children", format_args!("enumerated={} registered={}", count, owned.len()));
+    *data.cgp_late_children.borrow_mut() = owned;
+}
+
+impl WindowData {
+    fn send_event''')
+edit(p, '''            } else {
+                unsafe { RevokeDragDrop(window) };
+            }
+            userdata.send_event(Event::WindowEvent {
+                window_id: RootWindowId(WindowId(window)),
+                event: Destroyed,''',
+        '''            } else {
+                if userdata.cgp_late_attempted.get() {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{GetPropW, RemovePropW};
+                    let key = cgp_child_property();
+                    if let Some(handler) = userdata._file_drop_handler.as_ref() {
+                        let target = unsafe { &mut (*handler.data).interface as *mut _ as isize };
+                        let children = std::mem::take(&mut *userdata.cgp_late_children.borrow_mut());
+                        for child in children {
+                            if unsafe { GetPropW(child, key.as_ptr()) } == target {
+                                unsafe { RemovePropW(child, key.as_ptr()); RevokeDragDrop(child); }
+                            }
+                        }
+                    }
+                }
+                unsafe { RevokeDragDrop(window) };
+            }
+            userdata.send_event(Event::WindowEvent {
+                window_id: RootWindowId(WindowId(window)),
+                event: Destroyed,''')
+p = crate / "src/platform_impl/windows/mod.rs"
+edit(p, "pub use event_loop::take_cgp_legacy_drop_point;",
+        "pub use event_loop::{activate_cgp_late_ole, take_cgp_legacy_drop_point};")
+p = crate / "src/platform/windows.rs"
+edit(p, "/// Retrieve the physical client release position of an opt-in legacy file drop.",
+        '''/// Activate opt-in late OLE registration for a live Winit window.
+///
+/// # Safety
+/// The caller must own this Winit window and call from its creating UI thread.
+pub unsafe fn activate_cgp_late_ole(hwnd: isize) {
+    unsafe { crate::platform_impl::activate_cgp_late_ole(hwnd) }
+}
+
+/// Retrieve the physical client release position of an opt-in legacy file drop.''')
+p = root / "ports/servoshell/desktop/headed_window.rs"
+edit(p, '''        #[cfg(target_os = "windows")]
+        servo::external_drag_trace("shell.ready", format_args!("r8=1 app_mode={} legacy={}",
+            std::env::var("CGP_APP_MODE").as_deref() == Ok("1"),
+            std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy")));''',
+        '''        #[cfg(target_os = "windows")]
+        {
+            if let Ok(handle) = winit_window.window_handle() &&
+                let RawWindowHandle::Win32(handle) = handle.as_raw()
+            {
+                // This is the creating UI thread; render context and GUI are initialized.
+                unsafe { winit::platform::windows::activate_cgp_late_ole(handle.hwnd.get()); }
+            }
+            servo::external_drag_trace("shell.ready", format_args!("r10=1 app_mode={} legacy={} late={}",
+                std::env::var("CGP_APP_MODE").as_deref() == Ok("1"),
+                std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("legacy"),
+                std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("ole-late")));
+        }''')
+print("PASS: R10 exact POINTL ABI and post-render OLE receiver with owned child targets")
