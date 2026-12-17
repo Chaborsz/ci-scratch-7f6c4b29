@@ -61,6 +61,11 @@ impl IDropTarget_Impl for Receiver_Impl {
         Ok(())
     }
 }
+fn trace_style(hwnd: HWND, stage: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_ACCEPTFILES};
+    let ex = unsafe { GetWindowLongPtrW(hwnd.0 as _, GWL_EXSTYLE) };
+    trace(&format!("{stage} acceptfiles={} exstyle={:#010x}", ex & WS_EX_ACCEPTFILES as isize != 0, ex as u32));
+}
 fn target() -> IDropTarget {
     Receiver { valid: AtomicBool::new(false) }.into()
 }
@@ -81,12 +86,16 @@ impl ApplicationHandler for App {
         let hwnd = HWND(h.hwnd.get() as _);
         let t = target();
         unsafe { RegisterDragDrop(hwnd, &t) }.expect("RegisterDragDrop");
+        trace_style(hwnd, "registered");
         trace("ready mode=winit-com");
         self.hwnd = Some(hwnd);
         self.receiver = Some(t);
         self.window = Some(w);
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let WindowEvent::Resized(_) = event {
+            if let Some(hwnd) = self.hwnd { trace_style(hwnd, "resized"); }
+        }
         if let WindowEvent::CloseRequested = event {
             if let Some(hwnd) = self.hwnd.take() { let _ = unsafe { RevokeDragDrop(hwnd) }; }
             self.receiver.take();
@@ -127,6 +136,7 @@ fn native() {
         let t = target();
         RegisterDragDrop(windows::Win32::Foundation::HWND(h as _), &t).expect("RegisterDragDrop");
         ShowWindow(h, SW_SHOW);
+        trace_style(windows::Win32::Foundation::HWND(h as _), "registered");
         trace("ready mode=win32-com");
         let mut msg: MSG = std::mem::zeroed();
         loop {
