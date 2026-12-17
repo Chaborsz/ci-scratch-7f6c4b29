@@ -1,4 +1,4 @@
-name: Servo alpha.9 R8 Win32 alternate file drop
+name: Servo alpha.9 R9 robust Explorer selection
 on:
   push:
     branches: [ci/servo-alpha9-native-drop]
@@ -102,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-svg-regressions
+          name: servo-alpha9-r9-svg-regressions
           path: r2-results/
           if-no-files-found: warn
           retention-days: 1
@@ -114,7 +114,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-compatibility-results
+          name: servo-alpha9-r9-compatibility-results
           path: alpha4-results/
           if-no-files-found: warn
           retention-days: 1
@@ -126,7 +126,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-upload-results
+          name: servo-alpha9-r9-upload-results
           path: |
             alpha8-upload-results/report.json
             alpha8-upload-results/servo.log
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-drag-results
+          name: servo-alpha9-r9-drag-results
           path: |
             alpha9-results/report.json
             alpha9-results/servo.log
@@ -154,7 +154,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-native-results
+          name: servo-alpha9-r9-native-results
           path: |
             alpha9-native-results/report.json
             alpha9-native-results/servo.log
@@ -169,7 +169,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-delegated-results
+          name: servo-alpha9-r9-delegated-results
           path: |
             alpha9-delegated-results/report.json
             alpha9-delegated-results/servo.log
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-default-results
+          name: servo-alpha9-r9-default-results
           path: |
             alpha9-default-results/report.json
             alpha9-default-results/servo.log
@@ -200,7 +200,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-explorer-results
+          name: servo-alpha9-r9-explorer-results
           path: |
             alpha9-explorer-results/report.json
             alpha9-explorer-results/servo.log
@@ -216,7 +216,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r8-legacy-results
+          name: servo-alpha9-r9-legacy-results
           path: |
             alpha9-legacy-results/report.json
             alpha9-legacy-results/servo.log
@@ -226,7 +226,7 @@ jobs:
           retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha9-r8-windows-engine
+          name: servo-alpha9-r9-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
