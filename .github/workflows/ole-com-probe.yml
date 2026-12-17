@@ -1,0 +1,81 @@
+name: Native COM vs Winit diagnostic
+on:
+  push:
+    branches: [ci/servo-alpha9-native-drop]
+    paths:
+      - '.github/workflows/ole-com-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile shared COM probe
+        shell: pwsh
+        working-directory: diagnostics/ole-com-probe
+        run: |
+          cargo generate-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'lock failed' }
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { throw 'probe compilation failed' }
+      - name: Test both real Explorer routes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=(Resolve-Path diagnostics/ole-com-probe).Path
+          $exe=Join-Path $dir 'target/release/cgp-ole-com-probe.exe'
+          foreach ($mode in @('winit-com','win32-com')) {
+            $log=Join-Path $dir 'COM-Probe.log'
+            Remove-Item $log -ErrorAction SilentlyContinue
+            $source=New-Item -ItemType Directory -Force (Join-Path $dir ('fixture-'+$mode))
+            $file=Join-Path $source.FullName 'probe-fixture.txt'
+            [IO.File]::WriteAllText($file,'fixture')
+            if ($mode -eq 'win32-com') {
+              $p=Start-Process $exe -ArgumentList '--native' -WorkingDirectory $dir -PassThru
+            } else {
+              $p=Start-Process $exe -WorkingDirectory $dir -PassThru
+            }
+            try {
+              for ($i=0; $i -lt 60; $i++) {
+                if ((Test-Path $log) -and ((Get-Content $log -Raw) -match ('ready mode='+$mode))) { break }
+                if ($p.HasExited) { throw "Probe exited: $mode" }
+                Start-Sleep -Milliseconds 250
+              }
+              powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File diagnostics/alpha9_explorer_drag.ps1 -TargetPid $p.Id -File1 $file
+              if ($LASTEXITCODE -ne 0) { throw "Explorer source failed: $mode" }
+              $events=Get-Content $log -Raw
+              if ($events -notmatch 'DragEnter filedrop=true' -or $events -notmatch 'DragOver' -or $events -notmatch 'DragDrop filedrop=true') { throw "OLE callbacks missing: $mode" }
+              Write-Output "PASS: $mode real Explorer OLE"
+            } finally {
+              if (!$p.HasExited) { Stop-Process -Id $p.Id }
+              if (Test-Path $log) { Move-Item $log (Join-Path $dir ($mode+'.log')) -Force }
+            }
+          }
+      - name: Prepare portable diagnostics
+        shell: pwsh
+        run: |
+          $dir=(Resolve-Path diagnostics/ole-com-probe).Path
+          $package=New-Item -ItemType Directory -Force (Join-Path $dir 'package')
+          Copy-Item (Join-Path $dir 'target/release/cgp-ole-com-probe.exe') $package.FullName
+          Copy-Item (Join-Path $dir 'Cargo.lock') $package.FullName
+          $lines=@('@echo off','setlocal','cd /d "%~dp0"','if exist "COM-Probe.log" del /q "COM-Probe.log"','cgp-ole-com-probe.exe','if exist "COM-Probe.log" move /y "COM-Probe.log" "Winit-COM.log"')
+          $lines | Set-Content (Join-Path $package.FullName 'START-WINIT-COM.cmd') -Encoding ascii
+          $lines[4]='cgp-ole-com-probe.exe --native'
+          $lines[5]='if exist "COM-Probe.log" move /y "COM-Probe.log" "Win32-COM.log"'
+          $lines | Set-Content (Join-Path $package.FullName 'START-WIN32-COM.cmd') -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ole-com-probe-results
+          path: diagnostics/ole-com-probe/*.log
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cgp-ole-com-probe-win-x64
+          path: diagnostics/ole-com-probe/package/
+          if-no-files-found: error
+          retention-days: 3
