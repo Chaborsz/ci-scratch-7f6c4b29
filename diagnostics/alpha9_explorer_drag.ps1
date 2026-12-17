@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][int]$TargetPid,
-    [Parameter(Mandatory=$true)][string]$File1
+    [Parameter(Mandatory=$true)][string]$File1,
+    [switch]$VerifyHoverPixel
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,UIAutomationClient,UIAutomationTypes
@@ -138,7 +139,36 @@ try {
           [int]($start.y+($end.y-$start.y)*$i/20))
         Start-Sleep -Milliseconds 60
     }
-    Start-Sleep -Milliseconds 1000
+    if($VerifyHoverPixel){
+        # Sample the real displayed client region while the mouse button is still down.
+        # The fixture alone sets the distinctive green background during native hover.
+        Add-Type -AssemblyName System.Drawing
+        $sample=New-Object ExplorerDrag+POINT
+        $sample.x=[int](($rect.right-$rect.left)*.50)
+        $sample.y=[int](($rect.bottom-$rect.top)*.50)
+        if(![ExplorerDrag]::ClientToScreen($target,[ref]$sample)){throw 'Sample coordinate failed'}
+        $bitmap=New-Object System.Drawing.Bitmap(1,1)
+        $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
+        $visible=$false
+        try {
+            for($attempt=0;$attempt -lt 24;$attempt++){
+                $graphics.CopyFromScreen($sample.x,$sample.y,0,0,$bitmap.Size)
+                $pixel=$bitmap.GetPixel(0,0)
+                if([Math]::Abs($pixel.R-25) -le 10 -and [Math]::Abs($pixel.G-164) -le 10 -and [Math]::Abs($pixel.B-109) -le 10){
+                    $visible=$true;break
+                }
+                Start-Sleep -Milliseconds 125
+            }
+        }finally{
+            $graphics.Dispose()
+            $bitmap.Dispose()
+        }
+        if(!$visible){throw 'Hover indicator never appeared on screen before release'}
+        Write-Output 'PASS: hover indicator visible on screen before mouse release'
+        Start-Sleep -Milliseconds 500
+    }else{
+        Start-Sleep -Milliseconds 1000
+    }
 }finally{
     [ExplorerDrag]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     [ExplorerDrag]::keybd_event(17,0,2,[UIntPtr]::Zero)
