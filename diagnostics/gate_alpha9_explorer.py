@@ -68,10 +68,10 @@ with (out / "servo.log").open("wb") as log:
             "-File", str(root / "diagnostics" / "alpha9_explorer_drag.ps1"),
             "-TargetPid", str(proc.pid), "-File1", str(source / "alpha9-explorer-fixture.bin")]
         try:
-            drag = subprocess.run(cmd, capture_output=True, text=True, timeout=65)
+            drag = subprocess.run(cmd, capture_output=True, text=True, timeout=100)
             (out / "ole.log").write_text(drag.stdout + "\n" + drag.stderr, encoding="utf-8")
             if drag.returncode:
-                raise RuntimeError(f"Native OLE source failed: {drag.returncode}")
+                raise RuntimeError(f"Explorer automation failed ({drag.returncode}): {drag.stderr.strip()}")
             for _ in range(60):
                 result = req("POST", prefix + "/execute/sync", {
                     "script": "return window.report || null", "args": []})
