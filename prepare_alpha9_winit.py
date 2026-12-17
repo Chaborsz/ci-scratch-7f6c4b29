@@ -556,3 +556,129 @@ p = root / "ports/servoshell/desktop/headed_window.rs"
 edit(p, 'format_args!("r11=1 app_mode={} legacy={} late={} hybrid={}",',
         'format_args!("r12=1 app_mode={} legacy={} late={} hybrid={}",')
 print("PASS: R12 mutually exclusive legacy style in OLE-only modes, including recomputation")
+
+# R13: preserve native POINTL hover coordinates and diagnose actual delivery latency.
+# No page injection, no changes to protected data, no changes to release routing.
+p = crate / "src/platform_impl/windows/drop_handler.rs"
+edit(p, '''// Opt-in trace: no paths, filenames, file data or UI text.''',
+        '''// Retain only the last native hover coordinate, on the creating UI thread.
+std::thread_local! {
+    static CGP_HOVER_POINT: std::cell::Cell<Option<(isize, i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+fn cgp_set_hover_point(hwnd: HWND, pt: POINTL) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    let mut point = POINT { x: pt.x, y: pt.y };
+    if unsafe { ScreenToClient(hwnd, &mut point) } != 0 {
+        CGP_HOVER_POINT.with(|p| p.set(Some((hwnd, point.x, point.y))));
+    } else {
+        cgp_clear_hover_point(hwnd);
+    }
+}
+fn cgp_clear_hover_point(hwnd: HWND) {
+    CGP_HOVER_POINT.with(|p| {
+        if p.get().is_some_and(|(owner, _, _)| owner == hwnd) { p.set(None); }
+    });
+}
+pub fn cgp_native_hover_point(hwnd: isize) -> Option<(i32, i32)> {
+    CGP_HOVER_POINT.with(|p| {
+        let (owner, x, y) = p.get()?;
+        (owner == hwnd).then_some((x, y))
+    })
+}
+// Opt-in trace: no paths, filenames, file data or UI text.''')
+edit(p, '''        let ex_style = unsafe { super::get_window_long(drop_handler.window, windows_sys::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) };''',
+        '''        cgp_set_hover_point(drop_handler.window, _pt);
+        let ex_style = unsafe { super::get_window_long(drop_handler.window, windows_sys::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE) };''')
+edit(p, '''        let drop_handler = unsafe { Self::from_interface(this) };
+        unsafe {
+            *pdwEffect = drop_handler.cursor_effect;
+        }''',
+        '''        let drop_handler = unsafe { Self::from_interface(this) };
+        cgp_set_hover_point(drop_handler.window, _pt);
+        cgp_ole_trace("over", format_args!("valid={}", drop_handler.hovered_is_valid));
+        unsafe {
+            *pdwEffect = if *pdwEffect & DROPEFFECT_COPY != 0 { drop_handler.cursor_effect } else { DROPEFFECT_NONE };
+        }''')
+edit(p, '''        cgp_ole_trace("leave", format_args!("callback=1"));
+        let drop_handler = unsafe { Self::from_interface(this) };''',
+        '''        cgp_ole_trace("leave", format_args!("callback=1"));
+        let drop_handler = unsafe { Self::from_interface(this) };
+        cgp_clear_hover_point(drop_handler.window);''')
+edit(p, '''        cgp_ole_trace("drop", format_args!("callback=1"));
+        let drop_handler = unsafe { Self::from_interface(this) };''',
+        '''        cgp_ole_trace("drop", format_args!("callback=1"));
+        let drop_handler = unsafe { Self::from_interface(this) };
+        cgp_clear_hover_point(drop_handler.window);''')
+edit(p, '''        let _ = f.write_all(format!("{} ole.{} {}\\n", std::process::id(), stage, detail).as_bytes());''',
+        '''        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis();
+        let _ = f.write_all(format!("{} ole.{} {} t_ms={}\\n", std::process::id(), stage, detail, ms).as_bytes());''')
+p = crate / "src/platform_impl/windows/mod.rs"
+edit(p, "mod drop_handler;\n", "mod drop_handler;\npub use drop_handler::cgp_native_hover_point;\n")
+p = crate / "src/platform/windows.rs"
+edit(p, "/// Retrieve the physical client release position of an opt-in legacy file drop.",
+        '''/// Most recent native OLE hover coordinate in physical client pixels.
+pub fn cgp_native_hover_point(hwnd: isize) -> Option<(i32, i32)> {
+    crate::platform_impl::cgp_native_hover_point(hwnd)
+}
+
+/// Retrieve the physical client release position of an opt-in legacy file drop.''')
+p = root / "ports/servoshell/desktop/headed_window.rs"
+edit(p, '''        let Some(webview) = window.active_webview() else { return; };
+        let rect: Rect<_, _> = webview.size().into();
+        let point = self.external_cursor_point().filter(|p| rect.contains(*p) &&
+            !self.has_active_dialog_for_webview(webview.id()));
+        let paths = self.external_drag_paths.borrow();''',
+        '''        let Some(webview) = window.active_webview() else {
+            servo::external_drag_trace("shell.hover_tick", format_args!("active_view=false"));
+            return;
+        };
+        let rect: Rect<_, _> = webview.size().into();
+        let native = self.winit_window.window_handle().ok().and_then(|h| {
+            let RawWindowHandle::Win32(h) = h.as_raw() else { return None; };
+            let (x, y) = winit::platform::windows::cgp_native_hover_point(h.hwnd.get())?;
+            let mut point = Point2D::<f32, DevicePixel>::new(x as f32, y as f32);
+            point.y -= (self.toolbar_height() * self.hidpi_scale_factor()).0;
+            Some(point)
+        });
+        let raw = native.or_else(|| self.external_cursor_point());
+        let dialog = self.has_active_dialog_for_webview(webview.id());
+        let point = raw.filter(|p| rect.contains(*p) && !dialog);
+        let paths = self.external_drag_paths.borrow();
+        servo::external_drag_trace("shell.hover_tick", format_args!(
+            "active_view=true native={} point={} inside={} dialog={} count={}",
+            native.is_some(), raw.is_some(), raw.is_some_and(|p| rect.contains(p)), dialog, paths.len()));''')
+edit(p, '''        webview.notify_input_event(InputEvent::ExternalFileDrop {
+            point: point.into(), phase,
+            files: Self::external_drag_items(&paths, false),
+        });''',
+        '''        webview.notify_input_event(InputEvent::ExternalFileDrop {
+            point: point.into(), phase,
+            files: Self::external_drag_items(&paths, false),
+        });
+        servo::external_drag_trace("shell.hover_forward", format_args!("phase={:?} count={}", phase, paths.len()));
+        // Let pending compositor frames present even during a stationary native drag.
+        if phase == servo::ExternalFileDragPhase::Hover {
+            self.winit_window.request_redraw();
+        }''')
+edit(p, 'format_args!("r12=1 app_mode={} legacy={} late={} hybrid={}",',
+        'format_args!("r13=1 app_mode={} legacy={} late={} hybrid={}",')
+p = root / "components/shared/embedder/input_events.rs"
+edit(p, '''    let line = format!("{} {} {}\\n", std::process::id(), stage, detail);''',
+        '''    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis();
+    let line = format!("{} {} {} t_ms={}\\n", std::process::id(), stage, detail, ms);''')
+p = root / "components/script/dom/document/document_event_handler.rs"
+edit(p, '''        if phase != ExternalFileDragPhase::Hover || target.is_none() {
+            embedder_traits::external_drag_trace("dom.route", format_args!(
+                "phase={:?} target={} count={}", phase, target.is_some(), files.len()));
+        }''',
+        '''        embedder_traits::external_drag_trace("dom.route", format_args!(
+            "phase={:?} target={} count={}", phase, target.is_some(), files.len()));''')
+edit(p, '''                fire(cx, "dragenter", target, &transfer, old.as_deref());''',
+        '''                let result = fire(cx, "dragenter", target, &transfer, old.as_deref());
+                embedder_traits::external_drag_trace("dom.enter", format_args!(
+                    "phase={:?} canceled={} count={}", phase,
+                    result.contains(InputEventResult::DefaultPrevented), files.len()));''')
+print("PASS: R13 native hover point, active redraw and redacted end-to-end timing")
