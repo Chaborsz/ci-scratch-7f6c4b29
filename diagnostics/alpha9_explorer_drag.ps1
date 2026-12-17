@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 public static class ExplorerDrag {
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x,y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left,top,right,bottom; }
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int cmd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -22,6 +23,8 @@ public static class ExplorerDrag {
     [DllImport("user32.dll")] public static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
 }
 '@
+# UI Automation rectangles are physical pixels; avoid DPI-virtualized Win32 coordinates.
+try { [void][ExplorerDrag]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch {}
 $File1=(Resolve-Path -LiteralPath $File1).Path
 $folder=Split-Path -Parent $File1
 $name=Split-Path -Leaf $File1
@@ -46,38 +49,74 @@ for($i=0;$i -lt 60 -and !$source;$i++){
 if(!$source){throw 'Real Explorer window unavailable in this desktop session'}
 $hwnd=[IntPtr][long]$source.HWND
 $area=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$w=[Math]::Max(520,[int]($area.Width*.58))
-$h=[Math]::Min(560,$area.Height-40)
+$w=[int](($area.Width-24)/2)
+$h=[Math]::Min(620,$area.Height-40)
+if($w -lt 460 -or $h -lt 380){throw 'Desktop too small for independent Explorer and target windows'}
 [void][ExplorerDrag]::ShowWindow($target,9)
 [void][ExplorerDrag]::SetWindowPos($target,[IntPtr]::Zero,($area.Right-$w-10),($area.Top+10),$w,$h,0x0040)
 [void][ExplorerDrag]::ShowWindow($hwnd,9)
 [void][ExplorerDrag]::SetWindowPos($hwnd,[IntPtr]::Zero,($area.Left+5),($area.Top+20),$w,$h,0x0040)
 [void][ExplorerDrag]::SetForegroundWindow($hwnd)
+# Choose an icon view instead of relying on a previous folder's Details layout.
+try { $source.Document.CurrentViewMode=1 } catch {}
 Start-Sleep -Milliseconds 800
-$item=$source.Document.Folder.ParseName($name)
-if(!$item){throw 'Explorer namespace did not resolve fixture'}
-# SVSI_SELECT | SVSI_DESELECTOTHERS | SVSI_ENSUREVISIBLE | SVSI_FOCUSED
-$source.Document.SelectItem($item,29)
-Start-Sleep -Milliseconds 500
-$root=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
 $start=$null
-foreach($n in @($name,$stem)){
-    $cond=New-Object System.Windows.Automation.PropertyCondition(
-      [System.Windows.Automation.AutomationElement]::NameProperty,$n)
-    $nodes=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)
-    foreach($node in $nodes){
-        $r=$node.Current.BoundingRectangle
-        if(!$r.IsEmpty -and $r.Width -gt 5 -and $r.Height -gt 5 -and !$node.Current.IsOffscreen){
-            $pt=New-Object ExplorerDrag+POINT
-            $pt.x=[int]($r.Left+$r.Width/2);$pt.y=[int]($r.Top+$r.Height/2)
-            if([ExplorerDrag]::GetAncestor([ExplorerDrag]::WindowFromPoint($pt),2) -eq $hwnd){
-                $start=$pt;break
+$seen=0
+for($attempt=0;$attempt -lt 25 -and $null -eq $start;$attempt++){
+    try {
+        $item=$source.Document.Folder.ParseName($name)
+        if(!$item){Start-Sleep -Milliseconds 350;continue}
+        # Select, deselect others, ensure visible and focus.
+        $source.Document.SelectItem($item,29)
+        Start-Sleep -Milliseconds 350
+        $root=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        $nodes=@()
+        # Actual display name may differ from basename due to extension settings.
+        foreach($n in @($name,$stem,[string]$item.Name) | Select-Object -Unique){
+            if(!$n){continue}
+            $cond=New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::NameProperty,$n)
+            foreach($node in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)){
+                $nodes+=,$node
             }
         }
-    }
-    if($null -ne $start){break}
+        # A selected UIA file item is accepted only if Explorer COM confirms
+        # the exact fixture is the sole selected file.
+        $selected=$source.Document.SelectedItems()
+        if($selected.Count -eq 1 -and [string]$selected.Item(0).Path -eq $File1){
+            $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+            if($focused){$nodes+=,$focused}
+            $selCond=New-Object System.Windows.Automation.PropertyCondition(
+              [System.Windows.Automation.SelectionItemPattern]::IsSelectedProperty,$true)
+            foreach($node in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$selCond)){
+                $nodes+=,$node
+            }
+        }
+        foreach($node in $nodes){
+            try{
+                $type=$node.Current.ControlType
+                if($type -ne [System.Windows.Automation.ControlType]::ListItem -and
+                   $type -ne [System.Windows.Automation.ControlType]::DataItem){continue}
+                $r=$node.Current.BoundingRectangle
+                if($r.IsEmpty -or $r.Width -le 5 -or $r.Height -le 5 -or $node.Current.IsOffscreen){continue}
+                $seen++
+                # Avoid the centre of a full-width Details row; choose the icon/name region first.
+                foreach($fraction in @(0.15,0.35,0.5)){
+                    $pt=New-Object ExplorerDrag+POINT
+                    $pt.x=[int]($r.Left+[Math]::Max(3,$r.Width*$fraction))
+                    $pt.y=[int]($r.Top+$r.Height/2)
+                    if([ExplorerDrag]::GetAncestor([ExplorerDrag]::WindowFromPoint($pt),2) -eq $hwnd){
+                        $start=$pt;break
+                    }
+                }
+                if($null -ne $start){break}
+            }catch{}
+        }
+    }catch{ Write-Output ('Explorer selection retry: '+$_.Exception.GetType().Name) }
+    if($null -eq $start){Start-Sleep -Milliseconds 250}
 }
-if($null -eq $start){throw 'Explorer fixture is not visibly selectable'}
+if($null -eq $start){throw "Explorer fixture is not visibly selectable after retries; visible candidate count=$seen"}
+Write-Output "Explorer fixture selected and visible; candidates=$seen"
 $rect=New-Object ExplorerDrag+RECT
 if(![ExplorerDrag]::GetClientRect($target,[ref]$rect)){throw 'GetClientRect failed'}
 $end=New-Object ExplorerDrag+POINT
@@ -106,3 +145,5 @@ try {
 }
 Start-Sleep -Milliseconds 500
 Write-Output 'Real Explorer mouse drag completed; DOM must independently verify delivery.'
+# Close only the Explorer window opened for this isolated fixture.
+try { $source.Quit() } catch {}
