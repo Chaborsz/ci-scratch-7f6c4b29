@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Alpha 9 native drag and drop regression</title>
+<style>
+  body { margin: 0; }
+  #target { width: 100vw; height: 100vh; background: #ddd; }
+  #target.hover-active { background: #19a46d; }
+</style>
+<div id="target">Drop a file here</div>
+<script>
+"use strict";
+const target = document.getElementById("target");
+window.report = { constructor: null, events: [], files: [], error: null };
+try {
+  const dt = new DataTransfer();
+  const fixture = new File([new Uint8Array([0, 1, 2, 255])], "sample.bin",
+    {type: "application/octet-stream"});
+  dt.items.add(fixture);
+  const e = new DragEvent("drop", {
+    dataTransfer: dt, bubbles: true, cancelable: true, composed: true,
+    clientX: 12, clientY: 34
+  });
+  const empty = new DragEvent("dragenter");
+  report.constructor = {
+    pass: e instanceof MouseEvent && e.dataTransfer === dt &&
+      e.bubbles && e.cancelable && e.composed &&
+      e.clientX === 12 && e.clientY === 34 && !e.isTrusted &&
+      dt.files.length === 1 && dt.files[0].name === "sample.bin" &&
+      dt.files[0].size === 4 && empty.dataTransfer === null
+  };
+} catch (e) {
+  report.constructor = {pass: false, error: String(e)};
+}
+for (const type of ["dragenter", "dragover", "dragleave", "drop"]) {
+  target.addEventListener(type, async e => {
+    e.preventDefault();
+    const dt = e.dataTransfer;
+    if (e.isTrusted && dt && Array.from(dt.types).includes("Files") && (type === "dragenter" || type === "dragover")) target.classList.add("hover-active");
+    if (type === "dragleave" || type === "drop") target.classList.remove("hover-active");
+    report.events.push({
+      type, at: performance.now(), trusted: e.isTrusted, mouseEvent: e instanceof MouseEvent,
+      dragEvent: typeof DragEvent !== "undefined" && e instanceof DragEvent,
+      types: dt ? Array.from(dt.types) : [],
+      itemCount: dt ? dt.items.length : -1,
+      fileCount: dt ? dt.files.length : -1,
+      clientX: e.clientX, clientY: e.clientY
+    });
+    if (type !== "drop" || !dt) return;
+    try {
+      const files = Array.from(dt.files);
+      report.files = await Promise.all(files.map(async f => {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        return {name: f.name, type: f.type, size: f.size,
+          bytes: Array.from(bytes)};
+      }));
+    } catch (error) {
+      report.error = String(error);
+    }
+  });
+}
+</script>
