@@ -1,7 +1,7 @@
 name: Servo alpha.9 R14 visible-window OLE hover
 on:
   push:
-    branches: [ci/servo-alpha9-native-drop]
+    branches: [ci/servo-alpha9-native-drop, ci/servo-alpha9-r21-cloudflare]
     paths:
       - '.github/workflows/servo-alpha3.yml'
   workflow_dispatch:
@@ -29,6 +29,13 @@ jobs:
         run: |
           python prepare_alpha9_winit.py servo-src
           if ($LASTEXITCODE -ne 0) { throw 'Winit OLE patch failed' }
+      - name: Apply Cloudflare iframe browsing context fix
+        shell: pwsh
+        run: |
+          git -C servo-src apply --check ..\servo-cloudflare-context.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Cloudflare patch does not match cumulative R14 source' }
+          git -C servo-src apply ..\servo-cloudflare-context.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Cloudflare iframe fix failed to apply' }
       - uses: ./servo-src/.github/actions/setup-python
         with:
           python-version-file-path: servo-src/.python-version
