@@ -1,3 +1,6 @@
+diff --git a/components/script/browsing_context.rs b/components/script/browsing_context.rs
+new file mode 100644
+index 0000000..f792375
 --- /dev/null
 +++ b/components/script/browsing_context.rs
 @@ -0,0 +1,238 @@
@@ -239,9 +242,11 @@
 +    // Step 25. Return browsingContext and document.
 +    document
 +}
+diff --git a/components/script/dom/document/document.rs b/components/script/dom/document/document.rs
+index d8df9ba..042d2df 100644
 --- a/components/script/dom/document/document.rs
 +++ b/components/script/dom/document/document.rs
-@@ -2536,7 +2536,7 @@
+@@ -2536,7 +2536,7 @@ impl Document {
      }
  
      /// <https://html.spec.whatwg.org/multipage/#completely-finish-loading>
@@ -250,7 +255,7 @@
          // Step 1. Assert: document's browsing context is non-null.
          // TODO: Adding this assert fails a lot of tests
  
-@@ -2713,6 +2713,12 @@
+@@ -2713,6 +2713,12 @@ impl Document {
          }
      }
  
@@ -263,9 +268,11 @@
      /// <https://html.spec.whatwg.org/multipage/#pending-parsing-blocking-script>
      pub(crate) fn set_pending_parsing_blocking_script(
          &self,
+diff --git a/components/script/dom/globalscope/globalscope.rs b/components/script/dom/globalscope/globalscope.rs
+index c0678eb..ae08205 100644
 --- a/components/script/dom/globalscope/globalscope.rs
 +++ b/components/script/dom/globalscope/globalscope.rs
-@@ -2217,6 +2217,10 @@
+@@ -2217,6 +2217,10 @@ impl GlobalScope {
          }
      }
  
@@ -276,9 +283,11 @@
      pub(crate) fn script_to_embedder_chan(&self) -> &ScriptToEmbedderChan {
          &self.script_to_embedder_chan
      }
+diff --git a/components/script/dom/html/embedded_content/htmliframeelement.rs b/components/script/dom/html/embedded_content/htmliframeelement.rs
+index 1c305cb..2fab679 100644
 --- a/components/script/dom/html/embedded_content/htmliframeelement.rs
 +++ b/components/script/dom/html/embedded_content/htmliframeelement.rs
-@@ -18,7 +18,7 @@
+@@ -18,7 +18,7 @@ use net_traits::request::Destination;
  use profile_traits::generic_channel::channel;
  use script_bindings::cell::DomRefCell;
  use script_bindings::domstring::TracedDOMString;
@@ -287,7 +296,7 @@
  use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
  use servo_constellation_traits::{
      IFrameLoadInfo, IFrameLoadInfoWithData, LoadData, LoadOrigin, NavigationHistoryBehavior,
-@@ -28,6 +28,9 @@
+@@ -28,6 +28,9 @@ use servo_url::ServoUrl;
  use style::attr::{AttrValue, LengthOrPercentageOrAuto};
  use stylo_atoms::Atom;
  
@@ -297,7 +306,7 @@
  use crate::dom::bindings::codegen::Bindings::HTMLIFrameElementBinding::HTMLIFrameElementMethods;
  use crate::dom::bindings::codegen::Bindings::WindowBinding::Window_Binding::WindowMethods;
  use crate::dom::bindings::codegen::UnionTypes::TrustedHTMLOrString;
-@@ -49,19 +52,13 @@
+@@ -49,19 +52,13 @@ use crate::dom::performance::performanceresourcetiming::InitiatorType;
  use crate::dom::trustedtypes::trustedhtml::TrustedHTML;
  use crate::dom::windowproxy::WindowProxy;
  use crate::event_loop::document_loader::{LoadBlocker, LoadType};
@@ -318,7 +327,7 @@
  #[derive(Clone, Copy, PartialEq)]
  pub(crate) enum ProcessingMode {
      FirstTime,
-@@ -207,7 +204,6 @@
+@@ -207,7 +204,6 @@ impl HTMLIFrameElement {
          self.start_new_pipeline(
              cx,
              load_data,
@@ -326,7 +335,7 @@
              history_handling,
              mode,
              target_snapshot_params,
-@@ -218,7 +214,6 @@
+@@ -218,7 +214,6 @@ impl HTMLIFrameElement {
          &self,
          cx: &mut JSContext,
          mut load_data: LoadData,
@@ -334,7 +343,7 @@
          history_handling: NavigationHistoryBehavior,
          mode: ProcessingMode,
          target_snapshot_params: TargetSnapshotParams,
-@@ -238,13 +233,7 @@
+@@ -238,13 +233,7 @@ impl HTMLIFrameElement {
          }
  
          if load_data.url.scheme() != "javascript" {
@@ -349,7 +358,7 @@
              return;
          }
  
-@@ -276,7 +265,7 @@
+@@ -276,7 +265,7 @@ impl HTMLIFrameElement {
                      }
                      load_data.about_base_url = doc.root().about_base_url();
                  }
@@ -358,7 +367,7 @@
              }));
      }
  
-@@ -293,7 +282,6 @@
+@@ -293,7 +282,6 @@ impl HTMLIFrameElement {
          &self,
          cx: &mut JSContext,
          load_data: LoadData,
@@ -366,7 +375,7 @@
          history_handling: NavigationHistoryBehavior,
          target_snapshot_params: TargetSnapshotParams,
      ) {
-@@ -331,56 +319,19 @@
+@@ -331,56 +319,19 @@ impl HTMLIFrameElement {
                  ..Default::default()
              });
  
@@ -436,7 +445,7 @@
      }
  
      /// When an iframe is first inserted into the document,
-@@ -623,9 +574,26 @@
+@@ -623,9 +574,26 @@ impl HTMLIFrameElement {
      /// Synchronously create a new browsing context; this is not a navigation.
      fn create_nested_browsing_context(&self, cx: &mut JSContext) {
          // Step 1. Let parentNavigable be element's node navigable.
@@ -465,7 +474,7 @@
          // Step 4. Let targetName be null.
          // Step 5. If element has a name content attribute,
          // then set targetName to the value of that attribute.
-@@ -633,54 +601,92 @@
+@@ -633,54 +601,92 @@ impl HTMLIFrameElement {
              .upcast::<Element>()
              .get_name()
              .map(TracedDOMString::from);
@@ -589,9 +598,11 @@
      }
  
      fn destroy_nested_browsing_context(&self) {
+diff --git a/components/script/dom/servoparser/mod.rs b/components/script/dom/servoparser/mod.rs
+index a78f946..fd67aa2 100644
 --- a/components/script/dom/servoparser/mod.rs
 +++ b/components/script/dom/servoparser/mod.rs
-@@ -2403,7 +2403,7 @@
+@@ -2403,7 +2403,7 @@ fn attach_declarative_shadow_inner(
  }
  
  /// <https://html.spec.whatwg.org/multipage/#populate-with-html/head/body>
@@ -600,7 +611,7 @@
      let mut create_html_element = |name| {
          create_element(
              cx,
-@@ -2431,7 +2431,7 @@
+@@ -2431,7 +2431,7 @@ fn populate_about_blank(cx: &mut JSContext, document: &Document) {
  
  impl Document {
      /// <https://html.spec.whatwg.org/multipage/#internal-ancestor-origin-objects-list-creation-steps>
@@ -609,7 +620,7 @@
          &self,
          referrer_policy: &ReferrerPolicy,
      ) -> Vec<ImmutableOrigin> {
-@@ -2478,7 +2478,10 @@
+@@ -2478,7 +2478,10 @@ impl Document {
      }
  
      /// <https://html.spec.whatwg.org/multipage/#ancestor-origins-list-creation-steps>
@@ -621,9 +632,11 @@
          // Step 1. Let ancestorOrigins be document's internal ancestor origin objects list.
          // Step 2. Assert: ancestorOrigins is not null.
          let ancestor_origins = self.internal_ancestor_origin_objects_list();
+diff --git a/components/script/dom/window/dissimilaroriginwindow.rs b/components/script/dom/window/dissimilaroriginwindow.rs
+index bc187d1..9ee89d4 100644
 --- a/components/script/dom/window/dissimilaroriginwindow.rs
 +++ b/components/script/dom/window/dissimilaroriginwindow.rs
-@@ -72,7 +72,7 @@
+@@ -72,7 +72,7 @@ impl DissimilarOriginWindow {
                  global_to_clone_from.devtools_chan().cloned(),
                  global_to_clone_from.mem_profiler_chan().clone(),
                  global_to_clone_from.time_profiler_chan().clone(),
@@ -632,9 +645,11 @@
                  global_to_clone_from.script_to_embedder_chan().clone(),
                  global_to_clone_from.resource_threads().clone(),
                  global_to_clone_from.storage_threads().clone(),
+diff --git a/components/script/dom/window/windowproxy.rs b/components/script/dom/window/windowproxy.rs
+index 73a7f72..e80a169 100644
 --- a/components/script/dom/window/windowproxy.rs
 +++ b/components/script/dom/window/windowproxy.rs
-@@ -213,6 +213,7 @@
+@@ -213,6 +213,7 @@ impl WindowProxy {
          parent: Option<&WindowProxy>,
          opener: Option<BrowsingContextId>,
          creator: CreatorBrowsingContextInfo,
@@ -642,7 +657,7 @@
      ) -> DomRoot<WindowProxy> {
          unsafe {
              let handler = window.windowproxy_handler();
-@@ -233,11 +234,10 @@
+@@ -233,11 +234,10 @@ impl WindowProxy {
  
              // Create a new browsing context.
  
@@ -655,9 +670,11 @@
                  frame_element,
                  parent,
                  opener,
+diff --git a/components/script/event_loop/script_thread.rs b/components/script/event_loop/script_thread.rs
+index be62025..bb155b6 100644
 --- a/components/script/event_loop/script_thread.rs
 +++ b/components/script/event_loop/script_thread.rs
-@@ -64,9 +64,9 @@
+@@ -64,9 +64,9 @@ use media::WindowGLContext;
  use metrics::MAX_TASK_NS;
  use net_traits::blob_url_store::UrlWithBlobClaim;
  use net_traits::fetch::fetch_controller::FetchController;
@@ -669,7 +686,7 @@
  use net_traits::response::ResponseInit;
  use net_traits::{
      FetchMetadata, FetchResponseMsg, Metadata, NetworkError, ResourceFetchTiming, ResourceThreads,
-@@ -177,6 +177,12 @@
+@@ -177,6 +177,12 @@ use crate::scripting::fetching_options::ScriptFetchOptions;
  use crate::scripting::script_execution::{RethrowErrors, ScriptOptions};
  use crate::tasks::task_queue::TaskQueue;
  
@@ -682,7 +699,7 @@
  thread_local!(static SCRIPT_THREAD_ROOT: Cell<Option<*const ScriptThread>> = const { Cell::new(None) });
  
  fn with_optional_script_thread<R>(f: impl FnOnce(Option<&ScriptThread>) -> R) -> R {
-@@ -2848,10 +2854,6 @@
+@@ -2848,10 +2854,6 @@ impl ScriptThread {
              ScriptThreadEventCategory::SpawnPipeline,
              Some(new_pipeline_info.new_pipeline_id),
              || {
@@ -693,7 +710,7 @@
                  // Kick off the fetch for the new resource.
                  let webview_state = self.shared_webview_state(&new_pipeline_info.webview_state);
                  self.pre_page_load(cx, InProgressLoad::new(new_pipeline_info, webview_state));
-@@ -3151,11 +3153,12 @@
+@@ -3151,11 +3153,12 @@ impl ScriptThread {
              browsing_context_id,
              webview_id,
              Some(parent_pipeline_id),
@@ -707,7 +724,7 @@
          );
      }
  
-@@ -3186,8 +3189,12 @@
+@@ -3186,8 +3189,12 @@ impl ScriptThread {
  
      /// Window was resized, but this script was not active, so don't reflow yet
      fn handle_resize_inactive_msg(&self, id: PipelineId, new_viewport_details: ViewportDetails) {
@@ -722,7 +739,7 @@
          window.set_viewport_details(new_viewport_details);
      }
  
-@@ -3512,61 +3519,40 @@
+@@ -3512,61 +3519,40 @@ impl ScriptThread {
              incomplete.load_data.url, incomplete.pipeline_id
          );
  
@@ -815,7 +832,7 @@
  
          // Create the window and document objects.
          // <https://html.spec.whatwg.org/multipage/#set-up-a-window-environment-settings-object>
-@@ -3580,7 +3566,8 @@
+@@ -3580,7 +3566,8 @@ impl ScriptThread {
          ) {
              Some(window) => {
                  window.set_up_a_window_environment_settings_object(
@@ -825,7 +842,7 @@
                      creation_url,
                      // TODO(37417): Set correct top-level URL here.
                      final_url.clone(),
-@@ -3590,26 +3577,12 @@
+@@ -3590,26 +3577,12 @@ impl ScriptThread {
                  window
              },
              None => {
@@ -855,7 +872,7 @@
                      incomplete.viewport_details,
                      origin.clone(),
                      creation_url,
-@@ -3618,33 +3591,22 @@
+@@ -3618,33 +3591,22 @@ impl ScriptThread {
                      // pass in the URL from the frame that includes the iframe (which potentially
                      // is another nested iframe in a frame).
                      final_url.clone(),
@@ -898,7 +915,7 @@
  
          let mut realm = enter_auto_realm(cx, &*window);
          let cx = &mut realm;
-@@ -3753,44 +3715,7 @@
+@@ -3753,44 +3715,7 @@ impl ScriptThread {
          // Step 10. Set window's associated Document to document.
          window.init_document(&document);
  
@@ -944,7 +961,7 @@
          if window_proxy.parent().is_some() {
              // https://html.spec.whatwg.org/multipage/#navigating-across-documents:delaying-load-events-mode-2
              // The user agent must take this nested browsing context
-@@ -3798,7 +3723,6 @@
+@@ -3798,7 +3723,6 @@ impl ScriptThread {
              // when this navigation algorithm later matures.
              window_proxy.stop_delaying_load_events_mode();
          }
@@ -952,7 +969,7 @@
  
          if let Some(parent_pipeline) = parent_info {
              if iframe_in_this_script_thread {
-@@ -4751,6 +4675,195 @@
+@@ -4751,6 +4675,195 @@ impl ScriptThread {
      pub(crate) fn online() -> bool {
          with_script_thread(|script_thread| script_thread.online.get())
      }
@@ -1148,9 +1165,11 @@
  }
  
  impl Drop for ScriptThread {
+diff --git a/components/script/event_loop/script_window_proxies.rs b/components/script/event_loop/script_window_proxies.rs
+index 1b5003b..80e83d6 100644
 --- a/components/script/event_loop/script_window_proxies.rs
 +++ b/components/script/event_loop/script_window_proxies.rs
-@@ -109,8 +109,9 @@
+@@ -109,8 +109,9 @@ impl ScriptWindowProxies {
          browsing_context_id: BrowsingContextId,
          webview_id: WebViewId,
          parent_info: Option<PipelineId>,
@@ -1161,7 +1180,7 @@
      ) -> DomRoot<WindowProxy> {
          if let Some(window_proxy) = self.find_window_proxy(browsing_context_id) {
              // Note: we do not set the window to be the currently-active one,
-@@ -142,10 +143,11 @@
+@@ -142,10 +143,11 @@ impl ScriptWindowProxies {
              window,
              browsing_context_id,
              webview_id,
@@ -1174,9 +1193,11 @@
          );
          self.insert(browsing_context_id, &window_proxy);
          window_proxy
+diff --git a/components/script/lib.rs b/components/script/lib.rs
+index d590371..49a780c 100644
 --- a/components/script/lib.rs
 +++ b/components/script/lib.rs
-@@ -26,6 +26,7 @@
+@@ -26,6 +26,7 @@ mod tasks;
  #[macro_use]
  extern crate script_bindings;
  
