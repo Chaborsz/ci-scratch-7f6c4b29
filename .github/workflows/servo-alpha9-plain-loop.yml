@@ -1,0 +1,52 @@
+name: Servo R14 ordinary app-loop hover matrix
+on:
+  push:
+    branches: [ci/servo-alpha9-native-drop]
+    paths:
+      - '.github/workflows/servo-alpha9-plain-loop.yml'
+      - 'diagnostics/gate_alpha9_plain_loop.py'
+      - 'diagnostics/alpha9_explorer_drag.ps1'
+      - 'diagnostics/cgp_app_mode_probe.css'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: servo-alpha9-plain-loop
+  cancel-in-progress: false
+jobs:
+  plain-loop:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the verified R14 Servo engine
+        uses: actions/download-artifact@v4
+        with:
+          name: servo-alpha9-r14-windows-engine
+          path: r14-engine-artifact
+          repository: ${{ github.repository }}
+          run-id: 50310511604
+          github-token: ${{ github.token }}
+      - name: Verify and expand the engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'r14-engine-artifact/ServoShell.zip'
+          $expected = (Get-Content 'r14-engine-artifact/ServoShell.zip.sha256' -Raw).Trim()
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw 'R14 ServoShell ZIP SHA256 mismatch' }
+          Expand-Archive $zip r2
+      - name: Compare ordinary app-mode event loop with and without Ctrl
+        shell: pwsh
+        run: |
+          python diagnostics/gate_alpha9_plain_loop.py
+          if ($LASTEXITCODE -ne 0) { throw 'R14 plain-loop hover matrix failed' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: servo-alpha9-r14-plain-loop-results
+          path: alpha9-plain-loop-results/
+          if-no-files-found: warn
+          retention-days: 3

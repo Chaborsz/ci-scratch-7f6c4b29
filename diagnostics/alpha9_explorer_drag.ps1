@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][int]$TargetPid,
     [Parameter(Mandatory=$true)][string]$File1,
-    [switch]$VerifyHoverPixel
+    [switch]$VerifyHoverPixel,
+    [switch]$NoCopyModifier
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,UIAutomationClient,UIAutomationTypes
@@ -132,7 +133,7 @@ try {
     Start-Sleep -Milliseconds 200
     [ExplorerDrag]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 150
-    [ExplorerDrag]::keybd_event(17,0,0,[UIntPtr]::Zero)
+    if(!$NoCopyModifier){[ExplorerDrag]::keybd_event(17,0,0,[UIntPtr]::Zero)}
     for($i=1;$i -le 20;$i++){
         [void][ExplorerDrag]::SetCursorPos(
           [int]($start.x+($end.x-$start.x)*$i/20),
@@ -171,7 +172,7 @@ try {
     }
 }finally{
     [ExplorerDrag]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-    [ExplorerDrag]::keybd_event(17,0,2,[UIntPtr]::Zero)
+    if(!$NoCopyModifier){[ExplorerDrag]::keybd_event(17,0,2,[UIntPtr]::Zero)}
 }
 Start-Sleep -Milliseconds 500
 Write-Output 'Real Explorer mouse drag completed; DOM must independently verify delivery.'

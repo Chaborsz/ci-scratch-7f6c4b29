@@ -1,0 +1,22 @@
+/* Match the portable app's placeholder-only stylesheet. */
+input[placeholder]:placeholder-shown::selection,
+textarea[placeholder]:placeholder-shown::selection {
+  background: transparent !important; color: inherit !important;
+}
+input[placeholder]::placeholder,
+textarea[placeholder]::placeholder {
+  user-select: none !important;
+}
+[contenteditable="true"][data-placeholder]::before,
+[contenteditable="true"] [data-placeholder]::before,
+[contenteditable="true"][data-placeholder]::after,
+[contenteditable="true"] [data-placeholder]::after {
+  user-select: none !important;
+  pointer-events: none !important;
+  background-color: transparent !important;
+}
+[contenteditable="true"] p[data-placeholder].is-empty::selection,
+[contenteditable="true"] p[data-placeholder].is-editor-empty::selection,
+[contenteditable="true"] p[data-placeholder]:empty::selection {
+  background: transparent !important; color: inherit !important;
+}
