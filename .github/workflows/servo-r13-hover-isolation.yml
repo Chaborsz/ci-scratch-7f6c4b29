@@ -1,0 +1,88 @@
+name: Servo R13 app-mode and modifier isolation
+on:
+  push:
+    branches: [ci/servo-alpha9-native-drop]
+    paths: ['.github/workflows/servo-r13-hover-isolation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: servo-alpha9-windows
+  cancel-in-progress: false
+jobs:
+  isolation:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download previously verified R13 engine without rebuilding
+        uses: actions/download-artifact@v4
+        with:
+          name: servo-alpha9-r13-windows-engine
+          run-id: 50073645423
+          github-token: ${{ github.token }}
+          path: r13-engine
+      - name: Verify exact R13 binary
+        shell: pwsh
+        run: |
+          $zip = 'r13-engine/ServoShell.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7f97ac8a6012d58b9ed3125b866b34afff4dc07fc1ad21706ae06df960777cdf') { throw 'R13 inner ZIP hash mismatch' }
+          Expand-Archive $zip r2
+          $exe = Get-ChildItem r2 -Recurse -Filter servoshell.exe
+          if (@($exe).Count -ne 1 -or (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f1d7b297f02545576a2d697cbbe76ba8e6173b664c23489ea087c5327b0c8f3e') { throw 'R13 exe hash mismatch' }
+      - name: Run real Explorer comparison in app mode and without Ctrl
+        shell: pwsh
+        run: |
+          @'
+          import os, pathlib, subprocess, sys, json, re, shutil
+          root = pathlib.Path.cwd()
+          ps = root / "diagnostics/alpha9_explorer_drag.ps1"
+          gate = root / "diagnostics/gate_alpha9_visual_hover.py"
+          # Patch only diagnostics, not the already verified engine.
+          content = ps.read_text(encoding="utf-8")
+          for flags in (0,2):
+              line = f"[ExplorerDrag]::keybd_event(17,0,{flags},[UIntPtr]::Zero)"
+              assert content.count(line) == 1, line
+              content = content.replace(line, f"if ($env:CGP_TEST_NO_CTRL -ne '1') {{ {line} }}")
+          ps.write_text(content, encoding="utf-8")
+          out = root / "r13-hover-isolation-results"
+          out.mkdir(exist_ok=True)
+          summary = []
+          for mode, no_ctrl in ((0,0),(1,0),(0,1),(1,1)):
+              case = f"app{mode}-noctrl{no_ctrl}"
+              e = dict(os.environ, CGP_APP_MODE=str(mode), CGP_TEST_NO_CTRL=str(no_ctrl))
+              print("BEGIN", case, flush=True)
+              run = subprocess.run([sys.executable, str(gate)], env=e, capture_output=True, text=True, timeout=180)
+              dest = out / case
+              data = root / "alpha9-visual-hover-results"
+              dest.mkdir()
+              (dest / "runner.log").write_text(run.stdout+"\n"+run.stderr, encoding="utf-8")
+              for name in ("report.json", "native-drop.trace", "servo.log", "ole.log"):
+                  if (data / name).is_file():
+                      shutil.copy2(data / name, dest / name)
+              tr = (dest / "native-drop.trace").read_text(encoding="utf-8") if (dest / "native-drop.trace").exists() else ""
+              mode_ok = f"app_mode={'true' if mode else 'false'}" in tr
+              def stamp(label):
+                  matches = re.findall(r"(?m)^.*"+re.escape(label)+r".* t_ms=(\d+)$", tr)
+                  return int(matches[0]) if matches else None
+              enter, drop = stamp("ole.enter callback=1"),stamp("ole.drop callback=1")
+              result = dict(case=case, app_mode_confirmed=mode_ok, exit_code=run.returncode,
+                            native_enter_to_drop_ms=drop-enter if enter is not None and drop is not None else None)
+              summary.append(result)
+              if data.exists(): shutil.rmtree(data)
+              print(result, flush=True)
+          (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          if not all(r["app_mode_confirmed"] and r["exit_code"] == 0 for r in summary):
+              raise SystemExit(1)
+          '@ | Set-Content -Path r13_hover_isolation.py -Encoding utf8
+          python r13_hover_isolation.py
+          if ($LASTEXITCODE -ne 0) { throw 'At least one isolation case failed; inspect the per-case artifacts' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: servo-r13-hover-isolation-results
+          path: r13-hover-isolation-results/
+          if-no-files-found: warn
+          retention-days: 3
