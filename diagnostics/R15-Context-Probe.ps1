@@ -137,13 +137,13 @@ function Get-WindowRecord([IntPtr]$Handle) {
 }
 
 $ErrorActionPreference = 'Continue'
-$candidates = @(Get-CimInstance Win32_Process | Where-Object {
-    $_.Name -ieq 'servoshell.exe' -or
-    $_.Name -like 'ChatGPT Portable Rust*.exe' -or
-    $_.Name -ieq 'explorer.exe'
+$candidates = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ProcessName -ieq 'servoshell' -or
+    $_.ProcessName -like 'ChatGPT Portable Rust*' -or
+    $_.ProcessName -ieq 'explorer'
 })
 $script:R15Tracked = @{}
-foreach ($p in $candidates) { $script:R15Tracked[[int]$p.ProcessId] = $true }
+foreach ($p in $candidates) { $script:R15Tracked[[int]$p.Id] = $true }
 $script:R15Windows = [System.Collections.ArrayList]::new()
 $callback = [R15Native+EnumWindowsProc]{
     param([IntPtr]$hWnd, [IntPtr]$lParam)
@@ -158,19 +158,36 @@ $callback = [R15Native+EnumWindowsProc]{
 [void][R15Native]::EnumWindows($callback, [IntPtr]::Zero)
 
 $processRows = foreach ($p in $candidates) {
+    $session = $null
+    try { $session = [int]$p.SessionId } catch {}
     [pscustomobject]@{
-        name = $p.Name
-        pid = [int]$p.ProcessId
-        parent_pid = [int]$p.ParentProcessId
-        session_id = [int]$p.SessionId
-        token = [R15Native]::TokenSummary([int]$p.ProcessId)
+        name = $p.ProcessName
+        pid = [int]$p.Id
+        session_id = $session
+        token = [R15Native]::TokenSummary([int]$p.Id)
     }
 }
-$os = Get-CimInstance Win32_OperatingSystem
+$os = [ordered]@{ version=[Environment]::OSVersion.Version.ToString(); build=$null; caption=$null }
+try {
+    $osReg = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $os.build = [string]$osReg.CurrentBuildNumber
+    $os.caption = [string]$osReg.ProductName
+} catch {}
 $foreground = Get-WindowRecord ([R15Native]::GetForegroundWindow())
+$servoProcesses = @($processRows | Where-Object { $_.name -ieq 'servoshell' })
+$explorerProcesses = @($processRows | Where-Object { $_.name -ieq 'explorer' })
+$servoIds = @($servoProcesses | ForEach-Object { $_.pid })
+$explorerIds = @($explorerProcesses | ForEach-Object { $_.pid })
+$servoWindows = @($script:R15Windows | Where-Object { $_.pid -in $servoIds -and $_.visible })
+$explorerWindows = @($script:R15Windows | Where-Object { $_.pid -in $explorerIds -and $_.visible })
+$captureStatus = if (!$servoProcesses.Count) { 'servo_process_not_found' }
+    elseif (!$servoWindows.Count) { 'servo_window_not_found' }
+    elseif (!$explorerProcesses.Count) { 'explorer_process_not_found' }
+    else { 'ready' }
 $report = [ordered]@{
     captured_utc = [DateTime]::UtcNow.ToString('o')
-    os = [ordered]@{ version=$os.Version; build=$os.BuildNumber; caption=$os.Caption }
+    capture_status = $captureStatus
+    os = $os
     display = [ordered]@{
         primary_width=[R15Native]::GetSystemMetrics(0)
         primary_height=[R15Native]::GetSystemMetrics(1)
@@ -179,6 +196,12 @@ $report = [ordered]@{
     foreground = $foreground
     processes = @($processRows)
     visible_windows = @($script:R15Windows)
+    detected_counts = [ordered]@{
+        servoshell_processes=$servoProcesses.Count
+        servoshell_visible_windows=$servoWindows.Count
+        explorer_processes=$explorerProcesses.Count
+        explorer_visible_windows=$explorerWindows.Count
+    }
 }
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $PSScriptRoot ("R15-Context-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + ".json")
@@ -186,3 +209,4 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
 Write-Output "Saved redacted context report: $OutputPath"
 Write-Output ($report | ConvertTo-Json -Depth 6)
+

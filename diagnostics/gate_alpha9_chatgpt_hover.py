@@ -46,6 +46,25 @@ try:
         (out / "context-probe.log").write_text(context.stdout + "\n" + context.stderr, encoding="utf-8")
         if context.returncode:
             raise RuntimeError(f"Context probe failed ({context.returncode})")
+        context_data = json.loads((out / "context-report.json").read_text(encoding="utf-8-sig"))
+        app_processes = [p for p in context_data.get("processes", [])
+            if p.get("name", "").lower() == "servoshell"]
+        explorer_processes = [p for p in context_data.get("processes", [])
+            if p.get("name", "").lower() == "explorer"]
+        app_pids = {p["pid"] for p in app_processes}
+        app_windows = [w for w in context_data.get("visible_windows", [])
+            if w.get("pid") in app_pids and w.get("visible")]
+        context_summary = {
+            "capture_status": context_data.get("capture_status"),
+            "os": context_data.get("os"),
+            "display": context_data.get("display"),
+            "servoshell": app_processes,
+            "servoshell_windows": app_windows,
+            "explorer": explorer_processes,
+            "explorer_visible_window_count": context_data.get("detected_counts", {}).get("explorer_visible_windows"),
+            "foreground": context_data.get("foreground"),
+        }
+        print("R15_CONTEXT " + json.dumps(context_summary, sort_keys=True), flush=True)
         cmd = ["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
             "-File", str(root / "diagnostics" / "alpha9_explorer_drag.ps1"),
             "-TargetPid", str(proc.pid), "-File1", str(fixture),
