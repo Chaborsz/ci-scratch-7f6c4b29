@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/servo-alpha9-plain-loop.yml'
       - 'diagnostics/gate_alpha9_plain_loop.py'
+      - 'diagnostics/gate_alpha9_chatgpt_hover.py'
       - 'diagnostics/alpha9_explorer_drag.ps1'
       - 'diagnostics/cgp_app_mode_probe.css'
   workflow_dispatch:
@@ -43,6 +44,11 @@ jobs:
         run: |
           python diagnostics/gate_alpha9_plain_loop.py
           if ($LASTEXITCODE -ne 0) { throw 'R14 plain-loop hover matrix failed' }
+      - name: Observe OLE hover on public ChatGPT page without login
+        shell: pwsh
+        run: |
+          python diagnostics/gate_alpha9_chatgpt_hover.py
+          if ($LASTEXITCODE -ne 0) { throw 'ChatGPT homepage hover probe failed' }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
