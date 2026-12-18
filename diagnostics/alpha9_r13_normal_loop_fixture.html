@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>R13 normal event-loop drag test</title>
+<style>
+html,body{height:100%;margin:0;font:20px sans-serif;background:#e5e7eb;color:#182027}
+#target{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;border:4px dashed #78828c}
+#target.hover{background:#19a46d;color:white;border-color:#116843}
+h1{font-size:24px;margin:14px}p{margin:10px;text-align:center}
+</style></head><body><div id="target"><h1>R13 prueba de evento normal</h1><p>Mantén un archivo aquí 3 segundos; el área debe ponerse verde.</p><p id="status">Iniciando…</p></div>
+<script>
+"use strict";
+window.report={events:[],files:[],error:null};
+const target=document.getElementById("target"),status=document.getElementById("status");
+for(const type of ["dragenter","dragover","dragleave","drop"]){
+ target.addEventListener(type,e=>{
+  e.preventDefault();
+  const dt=e.dataTransfer;
+  const record={type,at:performance.now(),trusted:e.isTrusted,types:dt?Array.from(dt.types):[],itemCount:dt?dt.items.length:-1,fileCount:dt?dt.files.length:-1};
+  window.report.events.push(record);
+  if(e.isTrusted&&dt&&Array.from(dt.types).includes("Files")&&(type==="dragenter"||type==="dragover")){
+   target.classList.add("hover");status.textContent="Hover detectado";
+  }
+  if(type==="dragleave"||type==="drop")target.classList.remove("hover");
+  if(type==="drop"){
+   status.textContent="Recibido";
+   Promise.all(Array.from(dt.files).map(async f=>({name:f.name,size:f.size,bytes:Array.from(new Uint8Array(await f.arrayBuffer()))})))
+    .then(files=>{window.report.files=files;return fetch("/report",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(window.report)});})
+    .catch(error=>{window.report.error=String(error);fetch("/report",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(window.report)});});
+  }
+ });
+}
+fetch("/ready",{method:"POST",body:"1"});
+</script></body></html>
