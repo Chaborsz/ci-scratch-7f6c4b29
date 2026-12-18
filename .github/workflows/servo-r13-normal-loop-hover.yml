@@ -1,0 +1,46 @@
+name: Servo alpha.9 R13 normal-loop hover diagnosis
+on:
+  push:
+    branches: [ci/servo-alpha9-native-drop]
+    paths: ['.github/workflows/servo-r13-normal-loop-hover.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: servo-alpha9-windows
+  cancel-in-progress: false
+jobs:
+  normal-loop:
+    if: github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the already verified R13 engine
+        uses: actions/download-artifact@v4
+        with:
+          name: servo-alpha9-r13-windows-engine
+          run-id: 50073645423
+          github-token: ${{ github.token }}
+          path: r13-engine
+      - name: Verify and extract the R13 engine
+        shell: pwsh
+        run: |
+          $zip='r13-engine/ServoShell.zip'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7f97ac8a6012d58b9ed3125b866b34afff4dc07fc1ad21706ae06df960777cdf') { throw 'R13 ZIP checksum mismatch' }
+          Expand-Archive $zip r13
+          $exe=Get-ChildItem r13 -Recurse -Filter servoshell.exe
+          if (@($exe).Count -ne 1 -or (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f1d7b297f02545576a2d697cbbe76ba8e6173b664c23489ea087c5327b0c8f3e') { throw 'R13 engine checksum mismatch' }
+      - name: Run the native drag in normal app mode without WebDriver
+        shell: pwsh
+        run: |
+          python diagnostics/gate_alpha9_normal_loop_hover.py
+          if ($LASTEXITCODE -ne 0) { throw 'Normal app-loop hover gate failed' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: servo-alpha9-r13-normal-loop-hover-results
+          path: r13-normal-loop-results/
+          if-no-files-found: warn
+          retention-days: 3
