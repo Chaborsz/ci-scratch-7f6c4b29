@@ -36,6 +36,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cloudflare patch does not match cumulative R14 source' }
           git -C servo-src apply ..\servo-cloudflare-context.patch
           if ($LASTEXITCODE -ne 0) { throw 'Cloudflare iframe fix failed to apply' }
+          git -C servo-src diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Cloudflare iframe patch has whitespace errors' }
       - uses: ./servo-src/.github/actions/setup-python
         with:
           python-version-file-path: servo-src/.python-version
