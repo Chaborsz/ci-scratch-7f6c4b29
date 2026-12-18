@@ -682,3 +682,61 @@ edit(p, '''                fire(cx, "dragenter", target, &transfer, old.as_deref
                     "phase={:?} canceled={} count={}", phase,
                     result.contains(InputEventResult::DefaultPrevented), files.len()));''')
 print("PASS: R13 native hover point, active redraw and redacted end-to-end timing")
+
+
+# R14: opt-in OLE registration only after Servo has shown the completed GUI.
+# R10's "ole-late" timing is preserved; this mode isolates the visibility transition.
+p = crate / "src/platform_impl/windows/window.rs"
+edit(p, '''if matches!(cgp_mode.as_deref(), Ok("ole-late" | "hybrid")) {''',
+        '''if matches!(cgp_mode.as_deref(), Ok("ole-late" | "hybrid" | "ole-visible")) {''')
+p = crate / "src/platform_impl/windows/window.rs"
+edit(p, '''super::drop_handler::cgp_ole_trace("late_deferred", format_args!("ole_init={:#010x}", ole_init_result as u32));''',
+        '''let visible_mode = cgp_mode.as_deref() == Ok("ole-visible");
+                super::drop_handler::cgp_ole_trace(if visible_mode { "visible_deferred" } else { "late_deferred" },
+                    format_args!("ole_init={:#010x}", ole_init_result as u32));''')
+p = crate / "src/platform_impl/windows/event_loop.rs"
+edit(p, '''if !matches!(std::env::var("CGP_NATIVE_DROP_MODE").as_deref(), Ok("ole-late" | "hybrid")) { return; }''',
+        '''if !matches!(std::env::var("CGP_NATIVE_DROP_MODE").as_deref(), Ok("ole-late" | "hybrid" | "ole-visible")) { return; }''')
+edit(p, '''    cgp_ole_trace("late_register", format_args!("hresult={:#010x}", hr as u32));''',
+        '''    let visible_mode = std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("ole-visible");
+    cgp_ole_trace(if visible_mode { "visible_register" } else { "late_register" },
+        format_args!("hresult={:#010x}", hr as u32));''')
+p = root / "ports/servoshell/desktop/headed_window.rs"
+edit(p, '''        let gui = RefCell::new(Gui::new(
+            &winit_window,
+            event_loop,
+            event_loop_proxy.clone(),
+            rendering_context.clone(),
+            initial_url,
+            servoshell_preferences.device_pixel_ratio_override,
+        ));
+
+        let tooltip_timer = TooltipTimer::new(''',
+        '''        let gui = RefCell::new(Gui::new(
+            &winit_window,
+            event_loop,
+            event_loop_proxy.clone(),
+            rendering_context.clone(),
+            initial_url,
+            servoshell_preferences.device_pixel_ratio_override,
+        ));
+
+        // Gui::new finishes AccessKit setup and calls set_visible(true).
+        // Register only after that transition, on the window's creating UI thread.
+        #[cfg(target_os = "windows")]
+        if std::env::var("CGP_NATIVE_DROP_MODE").as_deref() == Ok("ole-visible") {
+            if let Ok(handle) = winit_window.window_handle() {
+                if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+                    servo::external_drag_trace("shell.visible", format_args!("shown=true"));
+                    unsafe { winit::platform::windows::activate_cgp_late_ole(handle.hwnd.get()); }
+                }
+            }
+        }
+
+        let tooltip_timer = TooltipTimer::new(''')
+edit(p, '''format_args!("r13=1 app_mode={} legacy={} late={} hybrid={}",''',
+        '''format_args!("r14=1 app_mode={} legacy={} late={} hybrid={} visible={}",''')
+edit(p, '''                mode.as_deref() == Ok("hybrid")));''',
+        '''                mode.as_deref() == Ok("hybrid"),
+                mode.as_deref() == Ok("ole-visible")));''')
+print("PASS: R14 preparation anchors installed");

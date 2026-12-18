@@ -37,7 +37,7 @@ with (out / "servo.log").open("wb") as log:
             "--window-size", "720x520", "--config-dir", str(profile),
             f"--webdriver={port}", "about:blank"], cwd=engine.parent,
             stdout=log, stderr=subprocess.STDOUT,
-            env=dict(os.environ, CGP_NATIVE_DROP_TRACE=str(trace.resolve()), CGP_NATIVE_DROP_MODE="ole"))
+            env=dict(os.environ, CGP_NATIVE_DROP_TRACE=str(trace.resolve()), CGP_NATIVE_DROP_MODE="ole-visible"))
         for _ in range(60):
             if proc.poll() is not None:
                 raise RuntimeError(f"Servo exited: {proc.returncode}")
@@ -100,15 +100,23 @@ with (out / "servo.log").open("wb") as log:
             if got != files or result.get("error"):
                 raise RuntimeError("Native dropped file bytes mismatch")
             trace_text = trace.read_text(encoding="utf-8")
-            for stage in ("ole.register", "ole.receiver_style acceptfiles=false", "ole.enter", "ole.get_data", "ole.files", "ole.over", "shell.hover_tick active_view=true native=true", "shell.hover_forward phase=Hover", "dom.route phase=Hover target=true", "dom.enter phase=Hover", "ole.drop", "ole.drop_result", "shell.forward", "dom.drop"):
+            for stage in ("shell.ready r14=1", "visible=true", "ole.visible_deferred", "ole.visible_register", "shell.visible shown=true", "ole.receiver_style acceptfiles=false", "ole.enter_style acceptfiles=false", "ole.enter", "ole.get_data", "ole.files", "ole.over", "shell.hover_tick active_view=true native=true", "shell.hover_forward phase=Hover", "dom.route phase=Hover target=true", "dom.enter phase=Hover", "ole.drop", "ole.drop_result", "shell.forward", "dom.drop"):
                 if stage not in trace_text:
                     raise RuntimeError(f"Missing native trace: {stage}")
-            if "ole.late_register" in trace_text or "ole.legacy_register" in trace_text:
-                raise RuntimeError("Pure OLE test used different receiver")
+            if "ole.register " in trace_text or "ole.late_register" in trace_text or "ole.legacy_register" in trace_text:
+                raise RuntimeError("Visible OLE test used an early or different receiver")
+            if "ole.receiver_style acceptfiles=true" in trace_text or "ole.enter_style acceptfiles=true" in trace_text:
+                raise RuntimeError("Visible OLE receiver advertised legacy file drops")
             import re
             def stamps(stage):
                 return [int(m.group(1)) for line in trace_text.splitlines()
                         if stage in line and (m := re.search(r"t_ms=(\d+)$", line))]
+            visible = stamps("shell.visible shown=true")
+            registered = stamps("ole.visible_register")
+            if not visible or not registered or registered[0] < visible[0]:
+                raise RuntimeError("OLE registration did not follow the visible-window transition")
+            report["visible_registration_order"] = "PASS"
+            report["visible_register_delay_ms"] = registered[0] - visible[0]
             entered = stamps("dom.enter phase=Hover")
             released = stamps("ole.drop callback=1")
             if not entered or not released or released[0] - entered[0] < 200:

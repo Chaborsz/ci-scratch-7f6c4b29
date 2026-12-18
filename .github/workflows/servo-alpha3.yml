@@ -1,4 +1,4 @@
-name: Servo alpha.9 R13 pre-release hover rendering
+name: Servo alpha.9 R14 visible-window OLE hover
 on:
   push:
     branches: [ci/servo-alpha9-native-drop]
@@ -269,7 +269,7 @@ jobs:
           $hybrid=Get-Content 'alpha9-hybrid-results/native-drop.trace' -Raw
           if ($hybrid -notmatch 'ole.legacy_register enabled=1 hybrid=true' -or $hybrid -notmatch 'ole.receiver_style acceptfiles=true') { throw 'Hybrid registration regression' }
           Write-Output 'PASS: separated window styles and real native receiver delivery'
-      - name: Real Explorer painted hover indicator before release
+      - name: Real Explorer painted hover indicator after visible-window OLE registration
         shell: pwsh
         run: |
           python diagnostics/gate_alpha9_visual_hover.py
@@ -277,7 +277,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: servo-alpha9-r13-visual-hover-results
+          name: servo-alpha9-r14-visible-hover-results
           path: |
             alpha9-visual-hover-results/report.json
             alpha9-visual-hover-results/servo.log
@@ -287,7 +287,7 @@ jobs:
           retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha9-r13-windows-engine
+          name: servo-alpha9-r14-windows-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
