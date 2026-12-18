@@ -6,6 +6,7 @@ on:
       - '.github/workflows/servo-alpha9-plain-loop.yml'
       - 'diagnostics/gate_alpha9_plain_loop.py'
       - 'diagnostics/gate_alpha9_chatgpt_hover.py'
+      - 'diagnostics/R15-Context-Probe.ps1'
       - 'diagnostics/alpha9_explorer_drag.ps1'
       - 'diagnostics/cgp_app_mode_probe.css'
   workflow_dispatch:

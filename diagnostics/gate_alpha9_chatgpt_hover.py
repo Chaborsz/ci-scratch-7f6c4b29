@@ -39,6 +39,13 @@ try:
         time.sleep(30)
         if proc.poll() is not None:
             raise RuntimeError(f"Servo exited before drag: {proc.returncode}")
+        context_cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", str(root / "diagnostics" / "R15-Context-Probe.ps1"),
+            "-OutputPath", str(out / "context-report.json")]
+        context = subprocess.run(context_cmd, capture_output=True, text=True, timeout=30)
+        (out / "context-probe.log").write_text(context.stdout + "\n" + context.stderr, encoding="utf-8")
+        if context.returncode:
+            raise RuntimeError(f"Context probe failed ({context.returncode})")
         cmd = ["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
             "-File", str(root / "diagnostics" / "alpha9_explorer_drag.ps1"),
             "-TargetPid", str(proc.pid), "-File1", str(fixture),
