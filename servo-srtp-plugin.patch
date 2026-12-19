@@ -1,0 +1,16 @@
+--- a/components/servo/gstreamer_plugin_lists/common.rs.in
++++ b/components/servo/gstreamer_plugin_lists/common.rs.in
+@@ -38,6 +38,7 @@
+ "gstdtls",
+ "gstid3tag",
+ "gstproxy",
++"gstsrtp",
+ "gstsctp",
+ "gstvideoparsersbad",
+ "gstwebrtc",
+--- a/python/servo/gstreamer.py
++++ b/python/servo/gstreamer.py
+@@ -69,6 +69,7 @@
+     "nice-10.dll",
++    "srtp2-1.dll",
+     "opus-0.dll",
