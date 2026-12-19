@@ -59,7 +59,8 @@ jobs:
           directory: ${{ runner.temp }}/llvm
       - name: Configure libclang
         shell: pwsh
-        run: "LIBCLANG_PATH=$env:LLVM_PATH\bin" >> $env:GITHUB_ENV
+        run: |
+          "LIBCLANG_PATH=$env:LLVM_PATH\bin" >> $env:GITHUB_ENV
       - name: Install WiX tooling
         shell: powershell
         run: |
