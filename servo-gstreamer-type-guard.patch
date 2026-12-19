@@ -1,0 +1,104 @@
+diff --git a/components/media/backends/gstreamer/datachannel.rs b/components/media/backends/gstreamer/datachannel.rs
+index 4c02a10..3efc6ed 100644
+--- a/components/media/backends/gstreamer/datachannel.rs
++++ b/components/media/backends/gstreamer/datachannel.rs
+@@ -5,6 +5,7 @@
+ use std::sync::Mutex;
+ 
+ use glib::prelude::*;
++use glib::translate::IntoGlib;
+ use gstreamer_webrtc::{WebRTCDataChannel, WebRTCDataChannelState};
+ use servo_media_webrtc::thread::InternalEvent;
+ use servo_media_webrtc::{
+@@ -18,6 +19,37 @@ pub struct GStreamerWebRtcDataChannel {
+     thread: WebRtcThread,
+ }
+ 
++/// Convert a GStreamer signal value without panicking on a runtime GType mismatch.
++/// The numeric IDs help distinguish two registries that report the same type name.
++pub(super) fn data_channel_from_value(value: &glib::Value) -> Result<WebRTCDataChannel, String> {
++    value.get_owned::<WebRTCDataChannel>().map_err(|error| {
++        let value_type = value.type_();
++        let actual = match &error {
++            glib::value::ValueTypeMismatchOrNoneError::WrongValueType(mismatch) => {
++                format!(
++                    "value_type={} value_gtype=0x{:X} object_type={} object_gtype=0x{:X} expected_type={} expected_gtype=0x{:X}",
++                    value_type,
++                    value_type.into_glib() as usize,
++                    mismatch.actual_type(),
++                    mismatch.actual_type().into_glib() as usize,
++                    mismatch.requested_type(),
++                    mismatch.requested_type().into_glib() as usize,
++                )
++            },
++            glib::value::ValueTypeMismatchOrNoneError::UnexpectedNone => {
++                format!(
++                    "value_type={} value_gtype=0x{:X} expected_type={} expected_gtype=0x{:X} value_is_none=true",
++                    value_type,
++                    value_type.into_glib() as usize,
++                    WebRTCDataChannel::static_type(),
++                    WebRTCDataChannel::static_type().into_glib() as usize,
++                )
++            },
++        };
++        format!("Invalid GStreamer WebRTC data channel ({actual}): {error}")
++    })
++}
++
+ impl GStreamerWebRtcDataChannel {
+     pub fn new(
+         servo_channel_id: &DataChannelId,
+@@ -47,8 +79,14 @@ impl GStreamerWebRtcDataChannel {
+             init_struct.set_value("id", (id as u32).to_send_value());
+         }
+ 
+-        let channel = webrtc
+-            .emit_by_name::<WebRTCDataChannel>("create-data-channel", &[&label, &init_struct]);
++        // Do not use emit_by_name::<WebRTCDataChannel> here. That helper unwraps
++        // GLib's typed return conversion and panics if a plugin returns a GObject
++        // whose runtime type registry does not match the Rust binding's registry.
++        let arguments = [label.to_value(), init_struct.to_value()];
++        let value = webrtc
++            .emit_by_name_with_values("create-data-channel", &arguments)
++            .ok_or_else(|| "GStreamer create-data-channel returned no value".to_owned())?;
++        let channel = data_channel_from_value(&value)?;
+ 
+         GStreamerWebRtcDataChannel::from(servo_channel_id, channel, thread)
+     }
+diff --git a/components/media/backends/gstreamer/webrtc.rs b/components/media/backends/gstreamer/webrtc.rs
+index 615ca72..12d67f0 100644
+--- a/components/media/backends/gstreamer/webrtc.rs
++++ b/components/media/backends/gstreamer/webrtc.rs
+@@ -21,7 +21,7 @@ use servo_media_webrtc::thread::InternalEvent;
+ use servo_media_webrtc::{WebRtcController as WebRtcThread, *};
+ 
+ use super::BACKEND_BASE_TIME;
+-use crate::datachannel::GStreamerWebRtcDataChannel;
++use crate::datachannel::{data_channel_from_value, GStreamerWebRtcDataChannel};
+ use crate::media_stream::GStreamerMediaStream;
+ 
+ // TODO:
+@@ -593,11 +593,18 @@ impl GStreamerWebRtcController {
+         let data_channels = self.data_channels.clone();
+         let next_data_channel_id = self.next_data_channel_id.clone();
+         self.webrtc
+-            .connect("on-data-channel", false, move |channel| {
+-                let channel = channel[1]
+-                    .get::<gstreamer_webrtc::WebRTCDataChannel>()
+-                    .map_err(|e| e.to_string())
+-                    .expect("Invalid data channel");
++            .connect("on-data-channel", false, move |values| {
++                let Some(value) = values.get(1) else {
++                    warn!("Ignoring malformed GStreamer on-data-channel signal");
++                    return None;
++                };
++                let channel = match data_channel_from_value(value) {
++                    Ok(channel) => channel,
++                    Err(error) => {
++                        warn!("Ignoring incompatible incoming GStreamer data channel: {error}");
++                        return None;
++                    },
++                };
+                 let id = next_data_channel_id.fetch_add(1, Ordering::Relaxed);
+                 let thread_ = thread.lock().unwrap().clone();
+                 match GStreamerWebRtcDataChannel::from(&id, channel, &thread_) {
