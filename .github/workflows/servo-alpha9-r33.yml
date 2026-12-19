@@ -1,0 +1,115 @@
+name: Servo alpha.9 R33 WebRTC stability build
+on:
+  push:
+    branches: [ci/servo-alpha9-r33-webrtc-stability]
+    paths:
+      - '.github/workflows/servo-alpha9-r33.yml'
+      - 'servo-webrtc-stability.patch'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: servo-alpha9-r33-webrtc-stability
+  cancel-in-progress: false
+jobs:
+  build:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      RUST_BACKTRACE: '1'
+      RUSTUP_WINDOWS_PATH_ADD_BIN: '1'
+      CARGO_TARGET_DIR: C:\servo-target
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify exact source revisions
+        shell: pwsh
+        run: python prepare_alpha9_stage2.py servo-src
+      - name: Patch checksum-pinned Winit native OLE receiver
+        shell: pwsh
+        run: |
+          python prepare_alpha9_winit.py servo-src
+          if ($LASTEXITCODE -ne 0) { throw 'Winit OLE patch failed' }
+      - name: Apply R21 iframe context fix
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; p=Path('servo-cloudflare-context.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
+          if ($LASTEXITCODE -ne 0) { throw 'R21 patch newline normalization failed' }
+          git -C servo-src apply --check ..\servo-cloudflare-context.patch
+          if ($LASTEXITCODE -ne 0) { throw 'R21 context patch does not match cumulative source' }
+          git -C servo-src apply ..\servo-cloudflare-context.patch
+          if ($LASTEXITCODE -ne 0) { throw 'R21 context patch failed to apply' }
+      - name: Apply R33 WebRTC failure handling
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; p=Path('servo-webrtc-stability.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
+          if ($LASTEXITCODE -ne 0) { throw 'R33 patch newline normalization failed' }
+          git -C servo-src apply --check ..\servo-webrtc-stability.patch
+          if ($LASTEXITCODE -ne 0) { throw 'R33 WebRTC patch does not match cumulative source' }
+          git -C servo-src apply ..\servo-webrtc-stability.patch
+          if ($LASTEXITCODE -ne 0) { throw 'R33 WebRTC patch failed to apply' }
+          git -C servo-src diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Servo source patch has whitespace errors' }
+      - uses: ./servo-src/.github/actions/setup-python
+        with:
+          python-version-file-path: servo-src/.python-version
+      - uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: '20.1'
+          directory: ${{ runner.temp }}/llvm
+      - name: Configure libclang
+        shell: pwsh
+        run: "LIBCLANG_PATH=$env:LLVM_PATH\bin" >> $env:GITHUB_ENV
+      - name: Install WiX tooling
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Install-Module -Name Microsoft.WinGet.Client -Repository PSGallery -Force
+          Repair-WinGetPackageManager -Latest -Force -AllUsers
+          winget install --silent --exact WiXToolset.WiXCLI --version 7.0.0.0 --accept-source-agreements --accept-package-agreements
+          if ($LASTEXITCODE -ne 0) { throw 'WiX install failed' }
+          $wixBin = [System.Environment]::GetEnvironmentVariable('WIX7','Machine')
+          if (!$wixBin) { throw 'WIX7 missing' }
+          $wixBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Configure NuGet
+        shell: pwsh
+        working-directory: servo-src
+        run: |
+          '<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><clear/><add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3"/></packageSources></configuration>' | Set-Content -Path NuGet.config -Encoding ascii
+      - name: Bootstrap
+        shell: pwsh
+        working-directory: servo-src
+        run: |
+          .\mach fetch
+          if ($LASTEXITCODE) { throw 'fetch failed' }
+          .\mach bootstrap-gstreamer
+          if ($LASTEXITCODE) { throw 'GStreamer failed' }
+      - name: Install crown
+        shell: pwsh
+        working-directory: servo-src
+        run: cargo install --path support/crown --force
+      - name: Compile Servo
+        shell: pwsh
+        working-directory: servo-src
+        run: |
+          .\mach build --use-crown --locked --profile release
+          if ($LASTEXITCODE -ne 0) { throw 'Servo compilation failed' }
+      - name: Package Servo
+        shell: pwsh
+        working-directory: servo-src
+        run: |
+          .\mach package --profile release
+          if ($LASTEXITCODE) { throw 'package failed' }
+          $zip = Join-Path $env:CARGO_TARGET_DIR 'release\msi\ServoShell.zip'
+          if (!(Test-Path $zip -PathType Leaf)) { throw 'ZIP missing' }
+          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: servo-alpha9-r33-webrtc-engine
+          path: |
+            C:\servo-target\release\msi\ServoShell.zip
+            C:\servo-target\release\msi\ServoShell.zip.sha256
+          if-no-files-found: error
+          retention-days: 3

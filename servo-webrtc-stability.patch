@@ -1,0 +1,120 @@
+diff --git a/components/media/webrtc/thread.rs b/components/media/webrtc/thread.rs
+index 1f0d75c..ae6896a 100644
+--- a/components/media/webrtc/thread.rs
++++ b/components/media/webrtc/thread.rs
+@@ -80,7 +80,7 @@ impl WebRtcController {
+         let _ = self
+             .sender
+             .send(RtcThreadEvent::CreateDataChannel(init, sender));
+-        receiver.recv().unwrap()
++        receiver.recv().unwrap_or(None)
+     }
+     pub fn send_data_channel_message(&self, id: &DataChannelId, message: DataChannelMessage) {
+         let _ = self
+diff --git a/components/script/dom/webrtc/rtcdatachannel.rs b/components/script/dom/webrtc/rtcdatachannel.rs
+index 489974b..5cb5e6e 100644
+--- a/components/script/dom/webrtc/rtcdatachannel.rs
++++ b/components/script/dom/webrtc/rtcdatachannel.rs
+@@ -91,20 +91,8 @@ impl RTCDataChannel {
+         peer_connection: &RTCPeerConnection,
+         label: USVString,
+         options: &RTCDataChannelInit,
+-        servo_media_id: Option<DataChannelId>,
++        servo_media_id: DataChannelId,
+     ) -> RTCDataChannel {
+-        let mut init: DataChannelInit = options.convert();
+-        init.label = label.0.clone();
+-
+-        let controller = peer_connection.get_webrtc_controller().borrow();
+-        let servo_media_id = servo_media_id.unwrap_or(
+-            controller
+-                .as_ref()
+-                .unwrap()
+-                .create_data_channel(init)
+-                .expect("Expected data channel id"),
+-        );
+-
+         RTCDataChannel {
+             eventtarget: EventTarget::new_inherited(),
+             label,
+@@ -128,7 +116,18 @@ impl RTCDataChannel {
+         label: USVString,
+         options: &RTCDataChannelInit,
+         servo_media_id: Option<DataChannelId>,
+-    ) -> DomRoot<RTCDataChannel> {
++    ) -> Fallible<DomRoot<RTCDataChannel>> {
++        let servo_media_id = if let Some(id) = servo_media_id {
++            id
++        } else {
++            let mut init: DataChannelInit = options.convert();
++            init.label = label.0.clone();
++            let controller = peer_connection.get_webrtc_controller().borrow();
++            let controller = controller.as_ref().ok_or(Error::InvalidState(None))?;
++            controller
++                .create_data_channel(init)
++                .ok_or(Error::InvalidState(None))?
++        };
+         let rtc_data_channel = reflect_dom_object(
+             cx,
+             Box::new(RTCDataChannel::new_inherited(
+@@ -143,7 +142,7 @@ impl RTCDataChannel {
+         peer_connection
+             .register_data_channel(rtc_data_channel.get_servo_media_id(), &rtc_data_channel);
+ 
+-        rtc_data_channel
++        Ok(rtc_data_channel)
+     }
+ 
+     pub(crate) fn get_servo_media_id(&self) -> DataChannelId {
+diff --git a/components/script/dom/webrtc/rtcpeerconnection.rs b/components/script/dom/webrtc/rtcpeerconnection.rs
+index e86045a..4bae510 100644
+--- a/components/script/dom/webrtc/rtcpeerconnection.rs
++++ b/components/script/dom/webrtc/rtcpeerconnection.rs
+@@ -287,14 +287,20 @@ impl RTCPeerConnection {
+ 
+         match event {
+             DataChannelEvent::NewChannel => {
+-                let channel = RTCDataChannel::new(
++                let channel = match RTCDataChannel::new(
+                     cx,
+                     &self.global(),
+                     self,
+                     USVString::from(String::new()),
+                     &RTCDataChannelInit::empty(),
+                     Some(channel_id),
+-                );
++                ) {
++                    Ok(channel) => channel,
++                    Err(_) => {
++                        warn!("Could not register incoming WebRTC data channel");
++                        return;
++                    },
++                };
+ 
+                 let event = RTCDataChannelEvent::new(
+                     cx,
+@@ -787,7 +793,10 @@ impl RTCPeerConnectionMethods<crate::DomTypeHolder> for RTCPeerConnection {
+         cx: &mut JSContext,
+         label: USVString,
+         init: &RTCDataChannelInit,
+-    ) -> DomRoot<RTCDataChannel> {
++    ) -> Fallible<DomRoot<RTCDataChannel>> {
++        if self.closed.get() {
++            return Err(Error::InvalidState(None));
++        }
+         RTCDataChannel::new(cx, &self.global(), self, label, init, None)
+     }
+ 
+diff --git a/components/script_bindings/webidls/RTCPeerConnection.webidl b/components/script_bindings/webidls/RTCPeerConnection.webidl
+index 24ced7b..7b1e467 100644
+--- a/components/script_bindings/webidls/RTCPeerConnection.webidl
++++ b/components/script_bindings/webidls/RTCPeerConnection.webidl
+@@ -147,7 +147,7 @@ partial interface RTCPeerConnection {
+ // https://www.w3.org/TR/webrtc/#rtcpeerconnection-interface-extensions-0
+ partial interface RTCPeerConnection {
+   // readonly attribute RTCSctpTransport? sctp;
+-  RTCDataChannel createDataChannel(USVString label,
++  [Throws] RTCDataChannel createDataChannel(USVString label,
+                                    optional RTCDataChannelInit dataChannelDict = {});
+   attribute EventHandler ondatachannel;
+ };
