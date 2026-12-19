@@ -1,0 +1,161 @@
+--- a/components/media/webrtc/thread.rs
++++ b/components/media/webrtc/thread.rs
+@@ -77,10 +77,10 @@
+     }
+     pub fn create_data_channel(&self, init: DataChannelInit) -> Option<DataChannelId> {
+         let (sender, receiver) = channel();
+-        let _ = self
+-            .sender
+-            .send(RtcThreadEvent::CreateDataChannel(init, sender));
+-        receiver.recv().unwrap_or(None)
++        self.sender
++            .send(RtcThreadEvent::CreateDataChannel(init, sender))
++            .ok()?;
++        receiver.recv().ok().flatten()
+     }
+     pub fn send_data_channel_message(&self, id: &DataChannelId, message: DataChannelMessage) {
+         let _ = self
+--- a/components/script/dom/webrtc/rtcdatachannel.rs
++++ b/components/script/dom/webrtc/rtcdatachannel.rs
+@@ -115,19 +115,8 @@
+         peer_connection: &RTCPeerConnection,
+         label: USVString,
+         options: &RTCDataChannelInit,
+-        servo_media_id: Option<DataChannelId>,
+-    ) -> Fallible<DomRoot<RTCDataChannel>> {
+-        let servo_media_id = if let Some(id) = servo_media_id {
+-            id
+-        } else {
+-            let mut init: DataChannelInit = options.convert();
+-            init.label = label.0.clone();
+-            let controller = peer_connection.get_webrtc_controller().borrow();
+-            let controller = controller.as_ref().ok_or(Error::InvalidState(None))?;
+-            controller
+-                .create_data_channel(init)
+-                .ok_or(Error::InvalidState(None))?
+-        };
++        servo_media_id: DataChannelId,
++    ) -> DomRoot<RTCDataChannel> {
+         let rtc_data_channel = reflect_dom_object(
+             cx,
+             Box::new(RTCDataChannel::new_inherited(
+@@ -142,7 +131,7 @@
+         peer_connection
+             .register_data_channel(rtc_data_channel.get_servo_media_id(), &rtc_data_channel);
+ 
+-        Ok(rtc_data_channel)
++        rtc_data_channel
+     }
+ 
+     pub(crate) fn get_servo_media_id(&self) -> DataChannelId {
+--- a/components/script/dom/webrtc/rtcpeerconnection.rs
++++ b/components/script/dom/webrtc/rtcpeerconnection.rs
+@@ -16,9 +16,9 @@
+ use servo_media::streams::MediaStreamType;
+ use servo_media::streams::registry::MediaStreamId;
+ use servo_media::webrtc::{
+-    BundlePolicy, DataChannelEvent, DataChannelId, DataChannelState, GatheringState, IceCandidate,
+-    IceConnectionState, SdpType, SessionDescription, SignalingState, WebRtcController,
+-    WebRtcSignaller,
++    BundlePolicy, DataChannelEvent, DataChannelId, DataChannelInit, DataChannelState,
++    GatheringState, IceCandidate, IceConnectionState, SdpType, SessionDescription,
++    SignalingState, WebRtcController, WebRtcSignaller,
+ };
+ 
+ use crate::conversions::Convert;
+@@ -287,20 +287,14 @@
+ 
+         match event {
+             DataChannelEvent::NewChannel => {
+-                let channel = match RTCDataChannel::new(
++                let channel = RTCDataChannel::new(
+                     cx,
+                     &self.global(),
+                     self,
+                     USVString::from(String::new()),
+                     &RTCDataChannelInit::empty(),
+-                    Some(channel_id),
+-                ) {
+-                    Ok(channel) => channel,
+-                    Err(_) => {
+-                        warn!("Could not register incoming WebRTC data channel");
+-                        return;
+-                    },
+-                };
++                    channel_id,
++                );
+ 
+                 let event = RTCDataChannelEvent::new(
+                     cx,
+@@ -797,7 +791,27 @@
+         if self.closed.get() {
+             return Err(Error::InvalidState(None));
+         }
+-        RTCDataChannel::new(cx, &self.global(), self, label, init, None)
++        let mut backend_init: DataChannelInit = init.convert();
++        backend_init.label = label.0.clone();
++        let servo_media_id = self
++            .controller
++            .borrow()
++            .as_ref()
++            .and_then(|controller| controller.create_data_channel(backend_init))
++            .ok_or_else(|| {
++                Error::InvalidState(Some(
++                    "The WebRTC backend is no longer available".to_owned(),
++                ))
++            })?;
++
++        Ok(RTCDataChannel::new(
++            cx,
++            &self.global(),
++            self,
++            label,
++            init,
++            servo_media_id,
++        ))
+     }
+ 
+     /// <https://w3c.github.io/webrtc-pc/#dom-rtcpeerconnection-addtransceiver>
+--- a/components/script/tasks/task_source.rs
++++ b/components/script/tasks/task_source.rs
+@@ -39,6 +39,8 @@
+     Networking,
+     PerformanceTimeline,
+     PortMessage,
++    /// <https://html.spec.whatwg.org/multipage/#posted-message-task-source>
++    PostedMessage,
+     UserInteraction,
+     RemoteEvent,
+     /// <https://html.spec.whatwg.org/multipage/#rendering-task-source>
+@@ -79,6 +81,7 @@
+                 ScriptThreadEventCategory::PerformanceTimelineTask
+             },
+             TaskSourceName::PortMessage => ScriptThreadEventCategory::PortMessage,
++            TaskSourceName::PostedMessage => ScriptThreadEventCategory::ScriptEvent,
+             TaskSourceName::UserInteraction => ScriptThreadEventCategory::InputEvent,
+             TaskSourceName::RemoteEvent => ScriptThreadEventCategory::NetworkEvent,
+             TaskSourceName::Rendering => ScriptThreadEventCategory::Rendering,
+--- a/components/script/tasks/task_manager.rs
++++ b/components/script/tasks/task_manager.rs
+@@ -153,6 +153,7 @@
+     task_source_functions!(self, networking_task_source, Networking);
+     task_source_functions!(self, performance_timeline_task_source, PerformanceTimeline);
+     task_source_functions!(self, port_message_queue, PortMessage);
++    task_source_functions!(self, posted_message_task_source, PostedMessage);
+     task_source_functions!(self, remote_event_task_source, RemoteEvent);
+     task_source_functions!(self, timer_task_source, Timer);
+     task_source_functions!(self, user_interaction_task_source, UserInteraction);
+--- a/components/script/dom/window/window.rs
++++ b/components/script/dom/window/window.rs
+@@ -4519,10 +4519,9 @@
+                 );
+             }
+         });
+-        // TODO(#12718): Use the "posted message task source".
+         self.as_global_scope()
+             .task_manager()
+-            .dom_manipulation_task_source()
++            .posted_message_task_source()
+             .queue(task);
+     }
+ }

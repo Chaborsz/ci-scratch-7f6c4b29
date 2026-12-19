@@ -1,18 +1,19 @@
-name: Servo alpha.9 R36 WebRTC SRTP transport fix
+name: Servo alpha.9 R37 WebRTC shutdown and task source
 on:
   push:
-    branches: [ci/servo-alpha9-r36-webrtc-srtp]
+    branches: [ci/servo-alpha9-r37-webrtc-postmessage]
     paths:
       - '.github/workflows/servo-alpha9-r34.yml'
       - 'servo-webrtc-stability.patch'
       - 'servo-gstreamer-type-guard.patch'
       - 'servo-sctp-plugin.patch'
       - 'servo-srtp-plugin.patch'
+      - 'servo-r37-postmessage-webrtc.patch'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: servo-alpha9-r36-webrtc-srtp
+  group: servo-alpha9-r37-webrtc-postmessage
   cancel-in-progress: false
 jobs:
   build:
@@ -84,6 +85,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SRTP plugin patch failed to apply' }
           git -C servo-src diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Servo source patch has whitespace errors' }
+      - name: Apply R37 WebRTC shutdown safety and posted-message task source
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; p=Path('servo-r37-postmessage-webrtc.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
+          if ($LASTEXITCODE -ne 0) { throw 'R37 patch newline normalization failed' }
+          git -C servo-src apply --check ..\servo-r37-postmessage-webrtc.patch
+          if ($LASTEXITCODE -ne 0) { throw 'R37 patch does not match cumulative R36 source' }
+          git -C servo-src apply ..\servo-r37-postmessage-webrtc.patch
+          if ($LASTEXITCODE -ne 0) { throw 'R37 patch failed to apply' }
+          git -C servo-src diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'R37 source patch has whitespace errors' }
       - uses: ./servo-src/.github/actions/setup-python
         with:
           python-version-file-path: servo-src/.python-version
@@ -142,7 +154,7 @@ jobs:
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha9-r36-webrtc-engine
+          name: servo-alpha9-r37-webrtc-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
