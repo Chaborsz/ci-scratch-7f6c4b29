@@ -1,17 +1,18 @@
-name: Servo alpha.9 R35 WebRTC SCTP channel fix
+name: Servo alpha.9 R36 WebRTC SRTP transport fix
 on:
   push:
-    branches: [ci/servo-alpha9-r35-webrtc-sctp]
+    branches: [ci/servo-alpha9-r36-webrtc-srtp]
     paths:
       - '.github/workflows/servo-alpha9-r34.yml'
       - 'servo-webrtc-stability.patch'
       - 'servo-gstreamer-type-guard.patch'
       - 'servo-sctp-plugin.patch'
+      - 'servo-srtp-plugin.patch'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: servo-alpha9-r35-webrtc-sctp
+  group: servo-alpha9-r36-webrtc-srtp
   cancel-in-progress: false
 jobs:
   build:
@@ -72,6 +73,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SCTP plugin patch failed to apply' }
           git -C servo-src diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Servo source patch has whitespace errors' }
+      - name: Add GStreamer SRTP plugin and runtime dependency
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; p=Path('servo-srtp-plugin.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
+          if ($LASTEXITCODE -ne 0) { throw 'SRTP plugin patch newline normalization failed' }
+          git -C servo-src apply --check ..\\servo-srtp-plugin.patch
+          if ($LASTEXITCODE -ne 0) { throw 'SRTP plugin patch does not match cumulative source' }
+          git -C servo-src apply ..\\servo-srtp-plugin.patch
+          if ($LASTEXITCODE -ne 0) { throw 'SRTP plugin patch failed to apply' }
+          git -C servo-src diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Servo source patch has whitespace errors' }
       - uses: ./servo-src/.github/actions/setup-python
         with:
           python-version-file-path: servo-src/.python-version
@@ -130,7 +142,7 @@ jobs:
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha9-r35-webrtc-engine
+          name: servo-alpha9-r36-webrtc-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
