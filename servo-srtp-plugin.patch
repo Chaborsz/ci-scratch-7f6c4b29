@@ -10,7 +10,7 @@
  "gstwebrtc",
 --- a/python/servo/gstreamer.py
 +++ b/python/servo/gstreamer.py
-@@ -69,6 +69,7 @@
+@@ -69,2 +69,3 @@
      "nice-10.dll",
 +    "srtp2-1.dll",
      "opus-0.dll",
