@@ -1,0 +1,10 @@
+--- a/components/servo/gstreamer_plugin_lists/common.rs.in
++++ b/components/servo/gstreamer_plugin_lists/common.rs.in
+@@ -38,6 +38,7 @@
+ "gstdtls",
+ "gstid3tag",
+ "gstproxy",
++"gstsctp",
+ "gstvideoparsersbad",
+ "gstwebrtc",
+ // gst-libav

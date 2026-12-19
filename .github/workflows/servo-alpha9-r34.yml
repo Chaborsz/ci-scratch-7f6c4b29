@@ -1,16 +1,17 @@
-name: Servo alpha.9 R34 WebRTC stability build
+name: Servo alpha.9 R35 WebRTC SCTP channel fix
 on:
   push:
-    branches: [ci/servo-alpha9-r34-webrtc-stability]
+    branches: [ci/servo-alpha9-r35-webrtc-sctp]
     paths:
       - '.github/workflows/servo-alpha9-r34.yml'
       - 'servo-webrtc-stability.patch'
       - 'servo-gstreamer-type-guard.patch'
+      - 'servo-sctp-plugin.patch'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: servo-alpha9-r34-webrtc-stability
+  group: servo-alpha9-r35-webrtc-sctp
   cancel-in-progress: false
 jobs:
   build:
@@ -40,24 +41,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'R21 context patch does not match cumulative source' }
           git -C servo-src apply ..\servo-cloudflare-context.patch
           if ($LASTEXITCODE -ne 0) { throw 'R21 context patch failed to apply' }
-      - name: Apply R34 WebRTC failure handling
+      - name: Apply recoverable WebRTC failure handling
         shell: pwsh
         run: |
           python -c "from pathlib import Path; p=Path('servo-webrtc-stability.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
-          if ($LASTEXITCODE -ne 0) { throw 'R34 patch newline normalization failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'WebRTC patch newline normalization failed' }
           git -C servo-src apply --check ..\servo-webrtc-stability.patch
-          if ($LASTEXITCODE -ne 0) { throw 'R34 WebRTC patch does not match cumulative source' }
+          if ($LASTEXITCODE -ne 0) { throw 'WebRTC patch does not match cumulative source' }
           git -C servo-src apply ..\servo-webrtc-stability.patch
-          if ($LASTEXITCODE -ne 0) { throw 'R34 WebRTC patch failed to apply' }
-      - name: Apply R34 GStreamer data channel type guard
+          if ($LASTEXITCODE -ne 0) { throw 'WebRTC patch failed to apply' }
+      - name: Apply GStreamer data channel type guard
         shell: pwsh
         run: |
           python -c "from pathlib import Path; p=Path('servo-gstreamer-type-guard.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
-          if ($LASTEXITCODE -ne 0) { throw 'R34 patch newline normalization failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'WebRTC patch newline normalization failed' }
           git -C servo-src apply --check ..\servo-gstreamer-type-guard.patch
-          if ($LASTEXITCODE -ne 0) { throw 'R34 GStreamer guard patch does not match cumulative source' }
+          if ($LASTEXITCODE -ne 0) { throw 'GStreamer guard patch does not match cumulative source' }
           git -C servo-src apply ..\servo-gstreamer-type-guard.patch
-          if ($LASTEXITCODE -ne 0) { throw 'R34 GStreamer guard patch failed to apply' }
+          if ($LASTEXITCODE -ne 0) { throw 'GStreamer guard patch failed to apply' }
+          git -C servo-src diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Servo source patch has whitespace errors' }
+      - name: Add GStreamer SCTP plugin for WebRTC data channels
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; p=Path('servo-sctp-plugin.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
+          if ($LASTEXITCODE -ne 0) { throw 'SCTP plugin patch newline normalization failed' }
+          git -C servo-src apply --check ..\servo-sctp-plugin.patch
+          if ($LASTEXITCODE -ne 0) { throw 'SCTP plugin patch does not match cumulative source' }
+          git -C servo-src apply ..\servo-sctp-plugin.patch
+          if ($LASTEXITCODE -ne 0) { throw 'SCTP plugin patch failed to apply' }
           git -C servo-src diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Servo source patch has whitespace errors' }
       - uses: ./servo-src/.github/actions/setup-python
@@ -118,7 +130,7 @@ jobs:
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content "$zip.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v7
         with:
-          name: servo-alpha9-r34-webrtc-engine
+          name: servo-alpha9-r35-webrtc-engine
           path: |
             C:\servo-target\release\msi\ServoShell.zip
             C:\servo-target\release\msi\ServoShell.zip.sha256
