@@ -32,6 +32,8 @@ jobs:
       - name: Apply Cloudflare iframe browsing context fix
         shell: pwsh
         run: |
+          python -c "from pathlib import Path; p=Path('servo-cloudflare-context.patch'); p.write_bytes(p.read_bytes().replace(bytes([13, 10]), bytes([10])))"
+          if ($LASTEXITCODE -ne 0) { throw 'Cloudflare patch newline normalization failed' }
           git -C servo-src apply --check ..\servo-cloudflare-context.patch
           if ($LASTEXITCODE -ne 0) { throw 'Cloudflare patch does not match cumulative R14 source' }
           git -C servo-src apply ..\servo-cloudflare-context.patch
