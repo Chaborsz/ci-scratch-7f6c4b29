@@ -39,7 +39,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: zip
+          install: zip git
           pacboy: >-
             toolchain:p rust:p clang:p pkgconf:p gtk4:p libadwaita:p mpv:p luajit:p
             gobject-introspection:p adwaita-icon-theme:p hicolor-icon-theme:p
