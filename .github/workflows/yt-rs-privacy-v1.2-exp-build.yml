@@ -62,6 +62,9 @@ jobs:
           expected_patch_sha="4f8d00663cd8a198472106c841dcc695a02f7134b99ca80a55b3d4aa2f390df4"
 
           test "$(git -C "$workspace/upstream" rev-parse HEAD)" = "5ea47a240c2b1d7635145cbd8a84cf53263030bc"
+          git -C "$workspace/upstream" config core.autocrlf false
+          git -C "$workspace/upstream" config core.eol lf
+          git -C "$workspace/upstream" checkout-index --all --force
           echo "$expected_patch_sha  $patch" | sha256sum -c -
           git -C "$workspace/upstream" apply --check "$patch"
           git -C "$workspace/upstream" apply "$patch"
