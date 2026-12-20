@@ -1,0 +1,167 @@
+name: yt-rs Privacy Edition v1.2 EXP — Windows x64
+on:
+  push:
+    branches:
+      - codex/ytrs-privacy-v1.2-exp-actions
+    paths:
+      - .github/workflows/yt-rs-privacy-v1.2-exp-build.yml
+      - build-input/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ytrs-privacy-v12-exp-windows
+  cancel-in-progress: true
+
+jobs:
+  windows-portable:
+    name: Build portable Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout CI inputs
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned yt-rs source
+        uses: actions/checkout@v4
+        with:
+          repository: shinyvision/yt-rs
+          ref: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
+          path: upstream
+
+      - name: Install Windows GTK4 and MPV build dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: zip
+          pacboy: >-
+            toolchain:p rust:p clang:p pkgconf:p gtk4:p libadwaita:p mpv:p luajit:p
+            gobject-introspection:p adwaita-icon-theme:p hicolor-icon-theme:p
+
+      - name: Apply Privacy Edition patch and compile
+        run: |
+          set -euo pipefail
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          input="$workspace/build-input/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
+          patch="$input/yt-rs-Privacy-Edition-v1.2-EXP.patch"
+          expected_patch_sha="4f8d00663cd8a198472106c841dcc695a02f7134b99ca80a55b3d4aa2f390df4"
+
+          test "$(git -C "$workspace/upstream" rev-parse HEAD)" = "5ea47a240c2b1d7635145cbd8a84cf53263030bc"
+          echo "$expected_patch_sha  $patch" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$patch"
+          git -C "$workspace/upstream" apply "$patch"
+
+          rustc --version
+          cargo --version
+          cd "$workspace/upstream"
+          cargo build --release --locked
+
+      - name: Assemble and verify portable ZIP
+        run: |
+          set -euo pipefail
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          input="$workspace/build-input/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
+          name="yt-rs-Privacy-Edition-v1.2-EXP-Windows-x86_64"
+          dist="$workspace/dist/$name"
+          prefix="$MINGW_PREFIX"
+
+          mkdir -p "$dist/bin" "$dist/lib" "$dist/share/glib-2.0" \
+            "$dist/share/icons" "$dist/portable-data/profile" \
+            "$dist/portable-data/cache" "$dist/portable-data/data"
+          cp "$workspace/upstream/target/release/yt-rs.exe" "$dist/bin/"
+          cp -r "$prefix/lib/gdk-pixbuf-2.0" "$prefix/lib/girepository-1.0" "$dist/lib/"
+          cp -r "$prefix/share/glib-2.0/schemas" "$dist/share/glib-2.0/"
+          cp -r "$prefix/share/icons/Adwaita" "$prefix/share/icons/hicolor" "$dist/share/icons/"
+
+          for file in "$dist/bin/yt-rs.exe" $(find "$dist/lib/gdk-pixbuf-2.0" -name '*.dll'); do
+            ldd "$file" | awk -v p="$prefix/bin/" 'index($3, p) == 1 { print $3 }'
+          done | sort -u | xargs -r cp -t "$dist/bin/"
+
+          for dll in "$prefix"/bin/lib{girepository-2.0,gtk-4,adwaita-1}*.dll; do
+            [ ! -f "$dll" ] || cp -n "$dll" "$dist/bin/"
+          done
+          cp "$workspace/upstream/LICENSE" "$dist/UPSTREAM-LICENSE-MIT.txt"
+          cp -r "$input/profile/config/." "$dist/portable-data/profile/"
+
+          cat > "$dist/Start-yt-rs-Privacy.bat" <<'BAT'
+          @echo off
+          setlocal
+          set "ROOT=%~dp0"
+          set "PATH=%ROOT%bin;%PATH%"
+          set "YT_RS_CONFIG_DIR=%ROOT%portable-data\profile"
+          set "YT_RS_CACHE_DIR=%ROOT%portable-data\cache"
+          set "YT_RS_DATA_DIR=%ROOT%portable-data\data"
+          set "YT_RS_DRY_RUN=1"
+          set "GSETTINGS_SCHEMA_DIR=%ROOT%share\glib-2.0\schemas"
+          if not exist "%YT_RS_CONFIG_DIR%" mkdir "%YT_RS_CONFIG_DIR%"
+          if not exist "%YT_RS_CACHE_DIR%" mkdir "%YT_RS_CACHE_DIR%"
+          if not exist "%YT_RS_DATA_DIR%" mkdir "%YT_RS_DATA_DIR%"
+          start "" /D "%ROOT%bin" "%ROOT%bin\yt-rs.exe"
+          endlocal
+          BAT
+
+          cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
+          yt-rs Privacy Edition v1.2 EXP — Windows x86_64 portable build
+
+          Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
+          rights, Rust toolchain, or separate GTK/mpv installation is needed.
+
+          Configuration, local subscriptions, local watch history, thumbnails and
+          downloads are directed into portable-data beside this launcher.
+          SponsorBlock is included. The launcher enables YT_RS_DRY_RUN=1, so
+          account-changing actions are simulated.
+
+          Playback limitation: YouTube can still require a PO token or account
+          verification. This build restores yt-rs's optional, user-started sign-in
+          recovery, but it cannot guarantee playback anonymously. If sign-in is
+          used, Windows Credential Manager stores those credentials outside this
+          folder; the rest of the listed profile data remains portable.
+
+          Hardware decoding is retained from yt-rs/mpv. Actual playback, GPU decode,
+          thumbnail CDN behavior and close/reopen stress need validation on Windows.
+          EOF
+
+          {
+            cat "$input/Privacy-Edition-Audit.txt"
+            printf '\n\nWindows GitHub Actions build addendum\n'
+            printf '%s\n' '-------------------------------------'
+            printf '%s\n' 'The earlier validation-limit section described the source-patch package before this CI build.'
+            printf '%s\n' 'This Windows x86_64 artifact was built from pinned upstream commit 5ea47a240c2b1d7635145cbd8a84cf53263030bc with the included patch.'
+            printf '%s\n' 'cargo build --release --locked completed successfully; portable dependency packaging and ZIP integrity checks are recorded in Build-Validation.txt.'
+            printf '%s\n' 'A headless CI build does not validate live YouTube playback, thumbnail delivery, GPU hardware decoding, or MPV/GTK close and reopen runtime behavior.'
+          } > "$dist/Privacy-Edition-Audit.txt"
+
+          {
+            printf 'yt-rs Privacy Edition v1.2 EXP — Windows CI validation\n'
+            printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
+            printf 'Patch SHA-256: 4f8d00663cd8a198472106c841dcc695a02f7134b99ca80a55b3d4aa2f390df4\n'
+            printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
+            printf 'Command: cargo build --release --locked\n'
+            printf 'Result: PASS\n'
+            printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
+            printf 'Runtime GUI/playback/GPU/MPV shutdown tests: not run in headless CI\n'
+          } > "$dist/Build-Validation.txt"
+
+          test -s "$dist/bin/yt-rs.exe"
+          test -s "$dist/portable-data/profile/init.lua"
+          test -s "$dist/portable-data/profile/plugins/sponsorblock/init.lua"
+          cd "$workspace/dist"
+          zip -qr "$workspace/$name.zip" "$name"
+          unzip -tq "$workspace/$name.zip"
+          sha256sum "$workspace/$name.zip" | tee "$workspace/$name.zip.sha256"
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: yt-rs-Privacy-Edition-v1.2-EXP-Windows-x86_64
+          path: |
+            yt-rs-Privacy-Edition-v1.2-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2-EXP-Windows-x86_64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
