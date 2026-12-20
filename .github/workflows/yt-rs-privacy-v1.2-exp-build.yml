@@ -39,16 +39,25 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: zip git
+          install: zip unzip git
           pacboy: >-
             toolchain:p rust:p clang:p pkgconf:p gtk4:p libadwaita:p mpv:p luajit:p
             gobject-introspection:p adwaita-icon-theme:p hicolor-icon-theme:p
+
+      - name: Extract and check source patch inputs
+        run: |
+          set -euo pipefail
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          archive="$workspace/build-input/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH.zip"
+          mkdir -p "$workspace/build-input/unpacked"
+          unzip -tq "$archive"
+          unzip -q "$archive" -d "$workspace/build-input/unpacked"
 
       - name: Apply Privacy Edition patch and compile
         run: |
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
-          input="$workspace/build-input/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
+          input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
           patch="$input/yt-rs-Privacy-Edition-v1.2-EXP.patch"
           expected_patch_sha="4f8d00663cd8a198472106c841dcc695a02f7134b99ca80a55b3d4aa2f390df4"
 
@@ -66,7 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
-          input="$workspace/build-input/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
+          input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
           name="yt-rs-Privacy-Edition-v1.2-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
