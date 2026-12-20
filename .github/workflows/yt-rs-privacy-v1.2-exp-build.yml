@@ -59,7 +59,7 @@ jobs:
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
           patch="$input/yt-rs-Privacy-Edition-v1.2-EXP.patch"
-          expected_patch_sha="81c96b7b72eae9a9e6a55688e63bfdf8463616cbb7f1a4f918db1bc7b6d91094"
+          expected_patch_sha="1d1f49cf650bf1b262965daba7c3df9adef8164f9d8bac3b498da6b59994a15a"
 
           test "$(git -C "$workspace/upstream" rev-parse HEAD)" = "5ea47a240c2b1d7635145cbd8a84cf53263030bc"
           git -C "$workspace/upstream" config core.autocrlf false
@@ -152,7 +152,7 @@ jobs:
           {
             printf 'yt-rs Privacy Edition v1.2 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
-            printf 'Patch SHA-256: 81c96b7b72eae9a9e6a55688e63bfdf8463616cbb7f1a4f918db1bc7b6d91094\n'
+            printf 'Patch SHA-256: 1d1f49cf650bf1b262965daba7c3df9adef8164f9d8bac3b498da6b59994a15a\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Command: cargo build --release --locked\n'
             printf 'Result: PASS\n'
