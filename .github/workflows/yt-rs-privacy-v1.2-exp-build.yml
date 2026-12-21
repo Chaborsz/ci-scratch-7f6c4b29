@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.1 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.2 EXP — Windows x64
 on:
   push:
     branches:
@@ -70,7 +70,7 @@ jobs:
           git -C "$workspace/upstream" apply "$patch"
 
           followup="$workspace/build-input/yt-rs-Privacy-Edition-v1.2.1-followup.patch"
-          expected_followup_sha="daf08e776b807458455dcdfc52cd1bdb2a1275a6849cd7d48fc255c44a6f4f9b"
+          expected_followup_sha="cbc00da0bcf57e973c59fc484d9ea7c8995db9175910939f0c3ce8586d2a12f6"
           # Windows checkout may normalize text patches to CRLF; hash and apply canonical LF bytes.
           tr -d "\r" < "$followup" > "$followup.lf"
           mv "$followup.lf" "$followup"
@@ -81,14 +81,14 @@ jobs:
           rustc --version
           cargo --version
           cd "$workspace/upstream"
-          cargo build --release --locked
+          cargo test --locked -p yt-core -p yt-app\n          cargo build --release --locked
 
       - name: Assemble and verify portable ZIP
         run: |
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.1-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.2-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -109,7 +109,6 @@ jobs:
           done
           cp "$workspace/upstream/LICENSE" "$dist/UPSTREAM-LICENSE-MIT.txt"
           cp -r "$input/profile/config/." "$dist/portable-data/profile/"
-          cp "$workspace/build-input/yt-rs-Privacy-Edition-v1.2.1-followup.patch" "$dist/Source-Patch-v1.2.1-followup.patch"
 
           cat > "$dist/Start-yt-rs-Privacy.bat" <<'BAT'
           @echo off
@@ -131,108 +130,127 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.1 EXP — Windows x86_64 portable build
+yt-rs Privacy Edition v1.2.2 EXP — Windows x86_64 portable build
 
-          Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
-          rights, Rust toolchain, or separate GTK/mpv installation is needed.
+Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
+rights, Rust toolchain, or separate GTK/mpv installation is needed.
 
-          Configuration, local subscriptions, local watch history, thumbnails and
-          downloads stay under portable-data. Local subscriptions start empty:
-          import FreeTube's Export Subscriptions -> FreeTube (.db) file, or use
-          Save locally on channel search results. The page now explains this and
-          reports profile write failures.
+Configuration, local subscriptions, local watch history, thumbnails and
+downloads stay under portable-data. Search-result and channel-page buttons
+save subscriptions locally. The importer accepts FreeTube's exported
+subscriptions .db and readable subscription-cache.db channel rows.
 
-          The image loader retries transient responses, tries two YouTube
-          thumbnail hosts, and removes invalid cached responses. Local history is
-          recorded only after MPV reports a successful file load.
+There is no YouTube sign-in screen, restore command, sign-out command, or
+account session provider. The app uses a permanently anonymous session and
+does not read or write the operating-system keyring or legacy token file.
 
-          YouTube controls anonymous playback. This source uses its anonymous TV
-          client and cannot guarantee that YouTube will serve every video. A
-          refusal now gives an optional sign-in action or Open in YouTube; neither
-          changes the fact that the server can require its own account checks or
-          tokens. Sign-in uses the operating-system keyring outside portable-data.
+Playback first asks YouTube anonymously as its TV client. If that response
+contains a sign-in/bot wall, the app makes one anonymous request as YouTube's
+public WEB client, without cookies or credentials. YouTube can still refuse
+a video. The app then reports that refusal locally; it does not offer an
+account flow or open a login page.
 
-          Shutdown stops MPV and drains client events before releasing the GTK GL renderer. The
-          libmpv assertion remains enabled. Logs are written to
-          portable-data\logs\yt-rs.log. Logs can include public video/channel IDs
-          and server refusal text; review them before sharing.
+The image loader retries transient responses, tries two YouTube thumbnail
+hosts, and removes invalid cached responses. Local history is recorded only
+after MPV reports a successful file load.
 
-          SponsorBlock is included. Hardware decoding is retained from yt-rs/mpv.
-          GitHub Actions compiled and checked the ZIP, but headless CI cannot run
-          the Windows GUI, verify YouTube/CDN behavior, exercise GPU decode, or
-          stress repeated close/reopen cycles.
+MPV shutdown keeps the GTK GL context alive until MPV has stopped and its
+client events are drained. The libmpv assertion remains enabled. The last
+Windows build's close behavior was confirmed by the user; headless CI cannot
+repeat GUI close/reopen or GPU decode stress.
+
+SponsorBlock is included. Hardware decoding remains available through MPV.
+Logs are written to portable-data\logs\yt-rs.log. Review logs before sharing:
+they can contain public video/channel IDs and server refusal text.
+
+GitHub Actions runs the yt-core and yt-app test suites, compiles the Windows
+x86_64 executable, packages the runtime DLLs, and checks ZIP integrity. Headless
+CI cannot verify live YouTube/CDN behavior, Windows GUI rendering, or GPU
+acceleration.
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.1 EXP — focused source audit
+yt-rs Privacy Edition v1.2.2 EXP — focused source audit
 
-          Base
-          ----
-          Upstream: shinyvision/yt-rs v1.1.0
-          Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
-          Follow-up patch SHA-256:
-          daf08e776b807458455dcdfc52cd1bdb2a1275a6849cd7d48fc255c44a6f4f9b
+Base
+----
+Upstream: shinyvision/yt-rs v1.1.0
+Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
+Privacy follow-up patch SHA-256:
+cbc00da0bcf57e973c59fc484d9ea7c8995db9175910939f0c3ce8586d2a12f6
 
-          Playback
-          --------
-          The source still resolves anonymous streams through YouTube's TV
-          client. The v1.2.1 code adds actionable errors and an optional sign-in
-          or browser-open path. It does not invent or fetch a PO token, and it
-          cannot make YouTube accept a request that the server refuses.
+Account isolation
+-----------------
+App::start creates Session::anonymous with its state already loaded and empty.
+The app does not restore a token file or keyring entry, does not expose Session
+or OAuth as plugin services, and has no sign-in page, account button, auth
+restore/sign-out commands, or account-subscription refresh. Account-changing
+commands return a local-only error.
 
-          Thumbnails
-          ----------
-          Failed image requests retry transient network/HTTP responses, use the
-          stable hqdefault JPEG on i.ytimg.com and img.youtube.com, reject
-          undecodable bytes and remove bad cache entries. Failures are logged
-          without full URLs or query strings.
+Playback
+--------
+The app still requests the TV client anonymously. When YouTube replies with a
+LOGIN_REQUIRED or a sign-in/bot confirmation reason, yt-core tries one request
+with YouTube's public WEB client. The request carries no cookies or account
+credentials. It is a best-effort public-client fallback; it cannot guarantee
+that YouTube serves a video which the server refuses. A remaining refusal is
+shown without a sign-in action.
 
-          Local subscriptions
-          -------------------
-          The FreeTube importer reads the official line-delimited profile .db
-          export, the older channel-per-line export, and JSON arrays. Local
-          subscriptions stay in local_subscriptions.json in the portable
-          profile. The empty page has direct import guidance. Save failures are
-          reported to the user instead of being silently ignored.
+Thumbnails
+----------
+Failed image requests retry transient network/HTTP responses, try hqdefault
+JPEG from i.ytimg.com and img.youtube.com, reject undecodable bytes, and remove
+bad cache entries. Failures are logged without full URLs or query strings.
 
-          History
-          -------
-          Local watch history is written after PlayerEvent::Loaded, not when a
-          stream lookup merely starts. FreeTube watch-history import remains
-          local and capped at 1,000 unique video IDs.
+Local subscriptions
+-------------------
+The importer reads FreeTube's line-delimited profile export, older
+channel-per-line records, JSON arrays, and readable subscription-cache.db rows.
+Cache entries are keyed by YouTube channel ID; names and avatars are recovered
+from cached uploads when present. Binary SQLite files receive an export-format
+message. Local subscriptions stay in local_subscriptions.json in the portable
+profile. Save locally no longer shares a click gesture with channel navigation,
+and channel pages have the same local action.
 
-          MPV, GTK and OpenGL
-          ------------------
-          In libmpv 0.41.0, misc/dispatch.c line 276 is the recursion assertion
-          inside mp_dispatch_queue_process(): mp_assert(!queue->in_process).
-          The earlier v1.2 note misidentified this as queue destruction. The
-          follow-up adds a guard against nested render update() calls. Shutdown
-          releases the GTK-owned render context while its GL context and MPV
-          handle are live, clears cached GTK pages, and only then stops MPV.
-          GTK redraw work stays on the main loop; callbacks do not call MPV.
+History
+-------
+Local watch history is written after PlayerEvent::Loaded, not when a stream
+lookup merely starts. FreeTube watch-history import remains local and capped
+at 1,000 unique video IDs.
 
-          The assertion is not removed, disabled, caught, or suppressed. This
-          source change is not a runtime proof: close/reopen and close-while-
-          playing stress still need a Windows GUI run.
+MPV, GTK and OpenGL
+------------------
+In libmpv 0.41.0, misc/dispatch.c line 276 is the recursion assertion inside
+mp_dispatch_queue_process(): mp_assert(!queue->in_process). The earlier v1.2
+note misidentified this as queue destruction. The v1.2.1 code guards nested
+render update() calls. Shutdown releases the GTK-owned render context while
+its GL context and MPV handle are live, clears cached GTK pages, and only then
+stops MPV. GTK redraw work stays on the main loop; callbacks do not call MPV.
 
-          Portability and privacy
-          -----------------------
-          Config, image cache, local subscriptions, history and downloads stay
-          below portable-data. SponsorBlock is included. Account sign-in uses
-          the operating-system keyring outside the folder. The log file can contain public video/channel IDs, server refusal text and
-          request errors; review it before sharing.
+The assertion is not removed, disabled, caught, or suppressed. The user
+confirmed the previous Windows build closes correctly. CI cannot exercise
+repeated close/reopen or close-while-playing GUI stress.
 
-          Validation
-          ----------
-          The Windows x86_64 artifact is compiled in GitHub Actions from the
-          pinned source and both patches. Cargo build, dependency packaging, and
-          ZIP integrity are checked. Runtime YouTube, thumbnail CDN, GPU
-          acceleration, and MPV/GTK close stress are not exercised in headless
-          CI.
+Portability and privacy
+-----------------------
+Config, image cache, local subscriptions, history and downloads stay below
+portable-data. Account tokens are not read, saved, revoked, or removed from
+the OS keyring by this build. SponsorBlock and MPV hardware decode support are
+retained. The log file can contain public video/channel IDs, server refusal
+text and request errors; review it before sharing.
+
+Validation
+----------
+GitHub Actions applies the pinned source patches, runs:
+  cargo test --locked -p yt-core -p yt-app
+  cargo build --release --locked
+then assembles the Windows x86_64 portable ZIP and checks its integrity.
+Runtime YouTube availability, thumbnail CDN, GPU acceleration and MPV/GTK
+close stress are not exercised in headless CI.
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.1 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.2 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'Follow-up patch SHA-256: daf08e776b807458455dcdfc52cd1bdb2a1275a6849cd7d48fc255c44a6f4f9b\n'
@@ -254,9 +272,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.1-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.2-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.1-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.1-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.2-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.2-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30
