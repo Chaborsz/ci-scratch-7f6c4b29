@@ -70,7 +70,7 @@ jobs:
           git -C "$workspace/upstream" apply "$patch"
 
           followup="$workspace/build-input/yt-rs-Privacy-Edition-v1.2.1-followup.patch"
-          expected_followup_sha="5a56dcbcbe6d63578a6b3c799a8c0e367db4490054ff10d271f89b198ea76acf"
+          expected_followup_sha="daf08e776b807458455dcdfc52cd1bdb2a1275a6849cd7d48fc255c44a6f4f9b"
           # Windows checkout may normalize text patches to CRLF; hash and apply canonical LF bytes.
           tr -d "\r" < "$followup" > "$followup.lf"
           mv "$followup.lf" "$followup"
@@ -152,7 +152,7 @@ jobs:
           changes the fact that the server can require its own account checks or
           tokens. Sign-in uses the operating-system keyring outside portable-data.
 
-          Shutdown tears down the GTK GL renderer before releasing MPV. The
+          Shutdown stops MPV and drains client events before releasing the GTK GL renderer. The
           libmpv assertion remains enabled. Logs are written to
           portable-data\logs\yt-rs.log. Logs can include public video/channel IDs
           and server refusal text; review them before sharing.
@@ -171,7 +171,7 @@ jobs:
           Upstream: shinyvision/yt-rs v1.1.0
           Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
           Follow-up patch SHA-256:
-          5a56dcbcbe6d63578a6b3c799a8c0e367db4490054ff10d271f89b198ea76acf
+          daf08e776b807458455dcdfc52cd1bdb2a1275a6849cd7d48fc255c44a6f4f9b
 
           Playback
           --------
@@ -235,7 +235,7 @@ jobs:
             printf 'yt-rs Privacy Edition v1.2.1 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
-            printf 'Follow-up patch SHA-256: 5a56dcbcbe6d63578a6b3c799a8c0e367db4490054ff10d271f89b198ea76acf\n'
+            printf 'Follow-up patch SHA-256: daf08e776b807458455dcdfc52cd1bdb2a1275a6849cd7d48fc255c44a6f4f9b\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Command: cargo build --release --locked\n'
             printf 'Result: PASS\n'
