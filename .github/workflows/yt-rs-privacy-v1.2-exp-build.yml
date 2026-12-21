@@ -71,6 +71,9 @@ jobs:
 
           followup="$workspace/build-input/yt-rs-Privacy-Edition-v1.2.1-followup.patch"
           expected_followup_sha="5a56dcbcbe6d63578a6b3c799a8c0e367db4490054ff10d271f89b198ea76acf"
+          # Windows checkout may normalize text patches to CRLF; hash and apply canonical LF bytes.
+          tr -d "\r" < "$followup" > "$followup.lf"
+          mv "$followup.lf" "$followup"
           echo "$expected_followup_sha  $followup" | sha256sum -c -
           git -C "$workspace/upstream" apply --check "$followup"
           git -C "$workspace/upstream" apply "$followup"
