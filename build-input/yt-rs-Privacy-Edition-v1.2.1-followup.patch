@@ -38,10 +38,10 @@ index ea9bf6c..d8ba2fd 100644
      }
  }
 diff --git a/crates/yt-app/src/channels.rs b/crates/yt-app/src/channels.rs
-index de054ac..7246bc1 100644
+index de054ac..039ce0d 100644
 --- a/crates/yt-app/src/channels.rs
 +++ b/crates/yt-app/src/channels.rs
-@@ -88,9 +88,9 @@ impl ChannelDirectory {
+@@ -88,10 +88,11 @@ impl ChannelDirectory {
  
      /// Adds or removes a channel from the portable local subscription list.
      /// This never sends a subscription mutation to YouTube.
@@ -51,14 +51,20 @@ index de054ac..7246bc1 100644
 -            return false;
 +            return Err("channel has no YouTube channel ID".into());
          };
++        let before = self.subscriptions();
          let subscribed = {
              let mut subscriptions = self.subscriptions.borrow_mut();
-@@ -106,16 +106,16 @@ impl ChannelDirectory {
+             if let Some(index) = subscriptions
+@@ -105,17 +106,20 @@ impl ChannelDirectory {
+                 true
              }
          };
++        if let Err(error) = self.save_subscriptions() {
++            *self.subscriptions.borrow_mut() = before;
++            return Err(error);
++        }
          self.insert(channel.clone());
 -        self.save_subscriptions();
-+        self.save_subscriptions()?;
          self.announce_subscriptions();
 -        subscribed
 +        Ok(subscribed)
@@ -73,16 +79,27 @@ index de054ac..7246bc1 100644
          if trimmed.is_empty() {
              return Ok(0);
          }
-@@ -161,7 +161,7 @@ impl ChannelDirectory {
+@@ -147,6 +151,7 @@ impl ChannelDirectory {
+             }
+         }
+ 
++        let before = self.subscriptions();
+         let count = {
+             let mut current = self.subscriptions.borrow_mut();
+             let before = current.len();
+@@ -161,7 +166,10 @@ impl ChannelDirectory {
              }
              current.len() - before
          };
 -        self.save_subscriptions();
-+        self.save_subscriptions()?;
++        if let Err(error) = self.save_subscriptions() {
++            *self.subscriptions.borrow_mut() = before;
++            return Err(error);
++        }
          self.announce_subscriptions();
          Ok(count)
      }
-@@ -244,18 +244,29 @@ impl ChannelDirectory {
+@@ -244,18 +252,29 @@ impl ChannelDirectory {
          }
      }
  
