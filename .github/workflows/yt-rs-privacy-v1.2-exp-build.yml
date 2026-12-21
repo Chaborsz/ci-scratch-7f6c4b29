@@ -219,9 +219,8 @@ jobs:
           -----------------------
           Config, image cache, local subscriptions, history and downloads stay
           below portable-data. SponsorBlock is included. Account sign-in uses
-          the operating-system keyring outside the folder. The log file records
-          public video/channel IDs and refusal text, but does not include full
-          thumbnail URLs or query tokens.
+          the operating-system keyring outside the folder. The log file can contain public video/channel IDs, server refusal text and
+          request errors; review it before sharing.
 
           Validation
           ----------
