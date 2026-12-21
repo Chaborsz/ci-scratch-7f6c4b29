@@ -1,0 +1,545 @@
+diff --git a/crates/yt-app/src/app.rs b/crates/yt-app/src/app.rs
+index ea9bf6c..d8ba2fd 100644
+--- a/crates/yt-app/src/app.rs
++++ b/crates/yt-app/src/app.rs
+@@ -540,10 +540,24 @@ pub fn shutdown() {
+             .finish_blocking(std::time::Duration::from_secs(3));
+         app.settings.flush();
+         app.watch_history.flush();
+-        // Stop MPV's active file and drain its client-event queue before the
+-        // renderer and the GTK window are torn down.
+-        app.player.shutdown();
++        tracing::info!("beginning GTK and MPV teardown");
++        // Free the GL-backed render context while both the GTK window and the
++        // MPV handle are still alive. The dock owns a cached player widget,
++        // so destroying the window alone does not guarantee this happens.
+         crate::ui::player_dock::shut_down();
++        {
++            let mut nav = app.nav.borrow_mut();
++            nav.current.take();
++            nav.history.clear();
++            nav.forward.clear();
++            nav.kept.clear();
++        }
++        while let Some(child) = app.page_host.first_child() {
++            app.page_host.remove(&child);
++        }
++        // Now no GTK page or dock can call the renderer. Stop MPV and drain
++        // its client events before the handle is released.
++        app.player.shutdown();
+         for window in app.gtk.windows() {
+             window.destroy();
+         }
+@@ -552,5 +566,6 @@ pub fn shutdown() {
+         let installed = APP.with(|slot| slot.borrow_mut().take());
+         drop(installed);
+         drop(app);
++        tracing::info!("GTK and MPV teardown complete");
+     }
+ }
+diff --git a/crates/yt-app/src/channels.rs b/crates/yt-app/src/channels.rs
+index de054ac..7246bc1 100644
+--- a/crates/yt-app/src/channels.rs
++++ b/crates/yt-app/src/channels.rs
+@@ -88,9 +88,9 @@ impl ChannelDirectory {
+ 
+     /// Adds or removes a channel from the portable local subscription list.
+     /// This never sends a subscription mutation to YouTube.
+-    pub fn toggle_local_subscription(&self, channel: &ChannelRef) -> bool {
++    pub fn toggle_local_subscription(&self, channel: &ChannelRef) -> Result<bool, String> {
+         let Some(id) = channel.id.as_deref().filter(|id| !id.is_empty()) else {
+-            return false;
++            return Err("channel has no YouTube channel ID".into());
+         };
+         let subscribed = {
+             let mut subscriptions = self.subscriptions.borrow_mut();
+@@ -106,16 +106,16 @@ impl ChannelDirectory {
+             }
+         };
+         self.insert(channel.clone());
+-        self.save_subscriptions();
++        self.save_subscriptions()?;
+         self.announce_subscriptions();
+-        subscribed
++        Ok(subscribed)
+     }
+ 
+     /// Imports FreeTube's line-delimited `.db` subscription export. Both the
+     /// current per-profile format and FreeTube's older channel-per-line format
+     /// are accepted; unknown fields are ignored.
+     pub fn import_freetube(&self, contents: &str) -> Result<usize, String> {
+-        let trimmed = contents.trim();
++        let trimmed = contents.trim().trim_start_matches('\u{feff}');
+         if trimmed.is_empty() {
+             return Ok(0);
+         }
+@@ -161,7 +161,7 @@ impl ChannelDirectory {
+             }
+             current.len() - before
+         };
+-        self.save_subscriptions();
++        self.save_subscriptions()?;
+         self.announce_subscriptions();
+         Ok(count)
+     }
+@@ -244,18 +244,29 @@ impl ChannelDirectory {
+         }
+     }
+ 
+-    fn save_subscriptions(&self) {
+-        let data = serde_json::to_vec(&self.subscriptions()).unwrap_or_default();
++    fn save_subscriptions(&self) -> Result<(), String> {
++        let data = serde_json::to_vec(&self.subscriptions())
++            .map_err(|error| format!("could not encode local subscriptions: {error}"))?;
+         if let Some(dir) = self.subscriptions_file.parent() {
+-            let _ = std::fs::create_dir_all(dir);
++            std::fs::create_dir_all(dir)
++                .map_err(|error| format!("could not create profile directory: {error}"))?;
+         }
+         let temporary = self.subscriptions_file.with_extension("json.tmp");
+-        if std::fs::write(&temporary, data).is_ok() {
+-            if std::fs::rename(&temporary, &self.subscriptions_file).is_err() {
+-                let _ = std::fs::remove_file(&self.subscriptions_file);
+-                let _ = std::fs::rename(temporary, &self.subscriptions_file);
++        std::fs::write(&temporary, &data)
++            .map_err(|error| format!("could not write temporary subscriptions file: {error}"))?;
++        if let Err(rename_error) = std::fs::rename(&temporary, &self.subscriptions_file) {
++            // Windows does not replace an existing file with rename(). Copying
++            // over it avoids deleting the last good profile before the new
++            // file is in place.
++            if let Err(copy_error) = std::fs::copy(&temporary, &self.subscriptions_file) {
++                let _ = std::fs::remove_file(&temporary);
++                return Err(format!(
++                    "could not replace local subscriptions ({rename_error}; {copy_error})"
++                ));
+             }
++            let _ = std::fs::remove_file(&temporary);
+         }
++        Ok(())
+     }
+ 
+     /// Looks up a channel known only by name through one of its videos,
+diff --git a/crates/yt-app/src/images.rs b/crates/yt-app/src/images.rs
+index e73c7fc..75975c2 100644
+--- a/crates/yt-app/src/images.rs
++++ b/crates/yt-app/src/images.rs
+@@ -246,49 +246,74 @@ async fn fetch_and_decode(
+             }
+             // A previous HTTP 200 can still contain an HTML challenge page.
+             // Do not keep a corrupt cache entry that makes the blank image permanent.
++            tracing::warn!(host = %image_host(&candidate), "discarded an undecodable cached thumbnail");
+             let _ = tokio::fs::remove_file(&file).await;
+         }
+ 
+         let bytes = {
+             let _permit = downloads.acquire().await.ok()?;
+-            let response = match http
+-                .get(&candidate)
+-                .header(reqwest::header::ACCEPT, "image/jpeg,image/png,image/webp,*/*;q=0.8")
+-                .header(reqwest::header::REFERER, "https://www.youtube.com/")
+-                .send()
+-                .await
+-            {
+-                Ok(response) => response,
+-                Err(error) => {
+-                    tracing::debug!(url = %candidate, %error, "thumbnail request failed");
+-                    continue;
+-                }
+-            };
+-            let status = response.status();
+-            if !status.is_success() {
+-                tracing::debug!(url = %candidate, %status, "thumbnail returned HTTP error");
+-                continue;
+-            }
+-            let content_type = response
+-                .headers()
+-                .get(reqwest::header::CONTENT_TYPE)
+-                .and_then(|value| value.to_str().ok())
+-                .unwrap_or_default()
+-                .to_owned();
+-            let bytes = match response.bytes().await {
+-                Ok(bytes) if !bytes.is_empty() && bytes.len() <= 20 * 1024 * 1024 => bytes.to_vec(),
+-                Ok(_) => {
+-                    tracing::debug!(url = %candidate, "thumbnail response was empty or too large");
+-                    continue;
++            let mut bytes = None;
++            for attempt in 0..3 {
++                let response = match http
++                    .get(&candidate)
++                    .header(reqwest::header::ACCEPT, "image/jpeg,image/png,image/webp,*/*;q=0.8")
++                    .header(reqwest::header::REFERER, "https://www.youtube.com/")
++                    .send()
++                    .await
++                {
++                    Ok(response) => response,
++                    Err(error) => {
++                        tracing::warn!(
++                            host = %image_host(&candidate),
++                            timeout = error.is_timeout(),
++                            connect = error.is_connect(),
++                            "thumbnail request failed"
++                        );
++                        if attempt < 2 {
++                            tokio::time::sleep(std::time::Duration::from_millis(250 * (attempt as u64 + 1))).await;
++                            continue;
++                        }
++                        break;
++                    }
++                };
++                let status = response.status();
++                if !status.is_success() {
++                    tracing::warn!(host = %image_host(&candidate), %status, "thumbnail returned HTTP error");
++                    if (status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()) && attempt < 2 {
++                        tokio::time::sleep(std::time::Duration::from_millis(250 * (attempt as u64 + 1))).await;
++                        continue;
++                    }
++                    break;
+                 }
+-                Err(error) => {
+-                    tracing::debug!(url = %candidate, %error, "thumbnail response could not be read");
+-                    continue;
++                let content_type = response
++                    .headers()
++                    .get(reqwest::header::CONTENT_TYPE)
++                    .and_then(|value| value.to_str().ok())
++                    .unwrap_or_default()
++                    .to_owned();
++                match response.bytes().await {
++                    Ok(data) if !data.is_empty() && data.len() <= 20 * 1024 * 1024 => {
++                        if !content_type.is_empty() && !content_type.starts_with("image/") {
++                            tracing::warn!(host = %image_host(&candidate), %content_type, "thumbnail response was not labelled as an image");
++                        }
++                        bytes = Some(data.to_vec());
++                        break;
++                    }
++                    Ok(_) => {
++                        tracing::warn!(host = %image_host(&candidate), "thumbnail response was empty or too large");
++                        break;
++                    }
++                    Err(error) => {
++                        tracing::warn!(host = %image_host(&candidate), timeout = error.is_timeout(), "thumbnail response could not be read");
++                        if attempt < 2 {
++                            tokio::time::sleep(std::time::Duration::from_millis(250 * (attempt as u64 + 1))).await;
++                            continue;
++                        }
++                        break;
++                    }
+                 }
+-            };
+-            if !content_type.is_empty() && !content_type.starts_with("image/") {
+-                tracing::debug!(url = %candidate, %content_type, "thumbnail response was not an image");
+             }
++            let Some(bytes) = bytes else { continue };
+             bytes
+         };
+ 
+@@ -298,7 +323,7 @@ async fn fetch_and_decode(
+             .ok()
+             .flatten();
+         let Some(decoded) = decoded else {
+-            tracing::debug!(url = %candidate, "thumbnail image decoder rejected response");
++            tracing::warn!(host = %image_host(&candidate), "thumbnail image decoder rejected response");
+             continue;
+         };
+         let tmp = file.with_extension("tmp");
+@@ -310,6 +335,13 @@ async fn fetch_and_decode(
+     None
+ }
+ 
++fn image_host(url: &str) -> String {
++    reqwest::Url::parse(url)
++        .ok()
++        .and_then(|url| url.host_str().map(str::to_owned))
++        .unwrap_or_else(|| "invalid-url".into())
++}
++
+ /// YouTube occasionally returns a thumbnail variant that is unavailable for
+ /// a video. Retry the stable JPEG endpoint after the API-provided URL fails.
+ fn image_candidates(url: &str) -> Vec<String> {
+@@ -329,6 +361,19 @@ fn image_candidates(url: &str) -> Vec<String> {
+     if !urls.iter().any(|existing| existing == &stable) {
+         urls.push(stable);
+     }
++    let alternate_prefix = if prefix.contains("i.ytimg.com") {
++        prefix.replace("i.ytimg.com", "img.youtube.com")
++    } else if prefix.contains("img.youtube.com") {
++        prefix.replace("img.youtube.com", "i.ytimg.com")
++    } else {
++        String::new()
++    };
++    if !alternate_prefix.is_empty() {
++        let alternate = format!("{alternate_prefix}/vi/{id}/hqdefault.jpg");
++        if !urls.iter().any(|existing| existing == &alternate) {
++            urls.push(alternate);
++        }
++    }
+     urls
+ }
+ 
+diff --git a/crates/yt-app/src/main.rs b/crates/yt-app/src/main.rs
+index dc51757..d38c8c1 100644
+--- a/crates/yt-app/src/main.rs
++++ b/crates/yt-app/src/main.rs
+@@ -43,12 +43,33 @@ fn main() -> gtk::glib::ExitCode {
+         // SAFETY: no other threads exist yet.
+         unsafe { std::env::set_var("GSK_RENDERER", "gl") };
+     }
+-    tracing_subscriber::fmt()
+-        .with_env_filter(
+-            tracing_subscriber::EnvFilter::try_from_env("YT_RS_LOG")
+-                .unwrap_or_else(|_| "warn,yt_app=info,yt_core=info".into()),
+-        )
+-        .init();
++    let filter = tracing_subscriber::EnvFilter::try_from_env("YT_RS_LOG")
++        .unwrap_or_else(|_| "warn,yt_app=info,yt_core=info".into());
++    if let Some(path) = std::env::var_os("YT_RS_LOG_FILE").map(std::path::PathBuf::from) {
++        if let Some(parent) = path.parent() {
++            let _ = std::fs::create_dir_all(parent);
++        }
++        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 4 * 1024 * 1024) {
++            let _ = std::fs::remove_file(&path);
++        }
++        let writer = tracing_subscriber::fmt::writer::BoxMakeWriter::new(move || {
++            let file = std::fs::OpenOptions::new()
++                .create(true)
++                .append(true)
++                .open(&path);
++            match file {
++                Ok(file) => Box::new(file) as Box<dyn std::io::Write + Send>,
++                Err(_) => Box::new(std::io::sink()) as Box<dyn std::io::Write + Send>,
++            }
++        });
++        tracing_subscriber::fmt()
++            .with_ansi(false)
++            .with_writer(writer)
++            .with_env_filter(filter)
++            .init();
++    } else {
++        tracing_subscriber::fmt().with_env_filter(filter).init();
++    }
+ 
+     // One window per profile: a second launch focuses the running app, but a
+     // separate profile (YT_RS_CONFIG_DIR) runs as its own instance.
+diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
+index c1e6a27..7c8da94 100644
+--- a/crates/yt-app/src/playback.rs
++++ b/crates/yt-app/src/playback.rs
+@@ -206,7 +206,6 @@ fn start(video: Video) {
+         .filter(|(id, _)| *id == video.id)
+         .map(|(_, t)| t);
+     let app = app();
+-    app.watch_history.record(&video);
+     let generation = GENERATION.with(|g| {
+         g.set(g.get() + 1);
+         g.get()
+@@ -304,10 +303,15 @@ fn unplayable(video: Video, start: Option<f64>, error: yt_core::Error, generatio
+                 }
+             });
+         }
+-        Unplayable::SignIn if !crate::social::signed_in() => failed(
+-            &reason,
+-            action("Sign in", "app.navigate", json!({ "page": "signin" })),
+-        ),
++        Unplayable::SignIn if !crate::social::signed_in() => {
++            tracing::warn!(video_id = id, reason = %reason, "YouTube refused anonymous playback and requires sign-in");
++            failed(
++                &format!(
++                    "{reason}\n\nYouTube refused anonymous playback for this video. Optional sign-in may help; the account is handled by Google and its credentials use the operating-system keyring."
++                ),
++                action("Optional sign-in", "app.navigate", json!({ "page": "signin" })),
++            )
++        }
+         // Signed in, but YouTube wants to see the account's age confirmed.
+         Unplayable::SignIn => failed(
+             &reason,
+diff --git a/crates/yt-app/src/player/mod.rs b/crates/yt-app/src/player/mod.rs
+index aae1201..864e338 100644
+--- a/crates/yt-app/src/player/mod.rs
++++ b/crates/yt-app/src/player/mod.rs
+@@ -770,11 +770,15 @@ impl Player {
+         if self.shutting_down.replace(true) {
+             return;
+         }
+-        let _ = self.mpv.command(&["stop"]);
++        tracing::info!("stopping MPV and draining its client event queue");
++        if let Err(error) = self.mpv.command(&["stop"]) {
++            tracing::warn!(%error, "MPV stop command failed during shutdown");
++        }
+         while self.mpv.wait_event(0.0).is_some() {}
+         self.streams.borrow_mut().take();
+         self.playing.borrow_mut().take();
+         self.live.borrow_mut().take();
++        tracing::info!("MPV client event queue drained");
+     }
+ 
+     fn handle(&self, event: Event) {
+diff --git a/crates/yt-app/src/player/render.rs b/crates/yt-app/src/player/render.rs
+index d20f393..ca93f4b 100644
+--- a/crates/yt-app/src/player/render.rs
++++ b/crates/yt-app/src/player/render.rs
+@@ -1,6 +1,7 @@
+ //! Draws mpv's video into an OpenGL framebuffer through libmpv's render API
+ //! (mpv/render.h and mpv/render_gl.h).
+ 
++use std::cell::Cell;
+ use std::ffi::{CStr, c_char, c_int, c_void};
+ use std::ptr::NonNull;
+ 
+@@ -79,6 +80,8 @@ pub struct RenderContext {
+     /// Only kept alive: mpv calls into it through a raw pointer.
+     _loader: Box<GlLoader>,
+     update_callback: Option<Box<Callback>>,
++    /// mpv's render dispatch queue forbids nested update() calls.
++    updating: Cell<bool>,
+ }
+ 
+ impl RenderContext {
+@@ -128,6 +131,7 @@ impl RenderContext {
+             ctx,
+             _loader: loader,
+             update_callback: None,
++            updating: Cell::new(false),
+         })
+     }
+ 
+@@ -147,6 +151,17 @@ impl RenderContext {
+ 
+     /// Must be called after the update callback fired, before rendering.
+     pub fn update(&self) -> u64 {
++        if self.updating.replace(true) {
++            tracing::warn!("ignored a nested MPV render update to preserve dispatch-queue ordering");
++            return 0;
++        }
++        struct UpdateGuard<'a>(&'a Cell<bool>);
++        impl Drop for UpdateGuard<'_> {
++            fn drop(&mut self) {
++                self.0.set(false);
++            }
++        }
++        let _guard = UpdateGuard(&self.updating);
+         unsafe { ffi::mpv_render_context_update(self.ctx.as_ptr()) }
+     }
+ 
+diff --git a/crates/yt-app/src/ui/channels_page.rs b/crates/yt-app/src/ui/channels_page.rs
+index e55e96c..d6adf9e 100644
+--- a/crates/yt-app/src/ui/channels_page.rs
++++ b/crates/yt-app/src/ui/channels_page.rs
+@@ -17,6 +17,7 @@ const WIDTH: i32 = 1096;
+ struct Page {
+     list: gtk::Box,
+     status: adw::StatusPage,
++    empty_import: gtk::Button,
+     /// A to Z, rather than as YouTube orders them.
+     by_name: Cell<bool>,
+ }
+@@ -42,15 +43,20 @@ pub fn build(_props: &Value) -> gtk::Widget {
+     list.add_css_class("channels-list");
+     let status = adw::StatusPage::builder()
+         .icon_name("view-list-symbolic")
+-        .title("No subscriptions yet")
+-        .description("Channels you subscribe to show here.")
++        .title("No local subscriptions")
++        .description("Export subscriptions from FreeTube as FreeTube (.db), then import that file here. You can also save channels from search results.")
+         .visible(false)
+         .build();
++    let empty_import = gtk::Button::with_label("Import FreeTube subscriptions");
++    empty_import.add_css_class("suggested-action");
++    empty_import.set_halign(gtk::Align::Center);
++    empty_import.set_visible(false);
+     let column = gtk::Box::new(gtk::Orientation::Vertical, 16);
+     column.add_css_class("channels-page");
+     column.append(&header);
+     column.append(&list);
+     column.append(&status);
++    column.append(&empty_import);
+     let clamp = adw::Clamp::builder()
+         .child(&column)
+         .maximum_size(WIDTH)
+@@ -66,6 +72,7 @@ pub fn build(_props: &Value) -> gtk::Widget {
+     let page = Rc::new(Page {
+         list,
+         status,
++        empty_import: empty_import.clone(),
+         by_name: Cell::new(false),
+     });
+     attach(&scroller, page.clone());
+@@ -77,6 +84,7 @@ pub fn build(_props: &Value) -> gtk::Widget {
+         }
+     });
+     import.connect_clicked(|_| import_freetube());
++    empty_import.connect_clicked(|_| import_freetube());
+     // Local edits and imports can add or remove rows while this page stays
+     // open, so rebuild it for every subscription change.
+     let weak = Rc::downgrade(&page);
+@@ -98,6 +106,7 @@ fn fill(page: &Page) {
+         channels.sort_by_key(|c| c.name.to_lowercase());
+     }
+     page.status.set_visible(channels.is_empty());
++    page.empty_import.set_visible(channels.is_empty());
+     for channel in &channels {
+         page.list.append(&row(channel));
+     }
+@@ -146,7 +155,9 @@ fn row(channel: &ChannelRef) -> gtk::Widget {
+         button.set_valign(gtk::Align::Center);
+         let channel = channel.clone();
+         button.connect_clicked(move |_| {
+-            app().channels.toggle_local_subscription(&channel);
++            if let Err(error) = app().channels.toggle_local_subscription(&channel) {
++                app().toast(&format!("Could not save local subscription: {error}"));
++            }
+         });
+         row.append(&button);
+     }
+@@ -177,6 +188,7 @@ fn import_freetube() {
+                 .map_err(|error| error.to_string())
+                 .and_then(|contents| app().channels.import_freetube(&contents))
+             {
++                Ok(0) => app().toast("No new channels found. Export FreeTube subscriptions as FreeTube (.db) and try that file."),
+                 Ok(count) => app().toast(&format!("Imported {count} local subscriptions")),
+                 Err(error) => app().toast(&format!("FreeTube import failed: {error}")),
+             }
+diff --git a/crates/yt-app/src/ui/search_results.rs b/crates/yt-app/src/ui/search_results.rs
+index d2bd9a1..48ad222 100644
+--- a/crates/yt-app/src/ui/search_results.rs
++++ b/crates/yt-app/src/ui/search_results.rs
+@@ -387,8 +387,10 @@ fn fill_channel(row: &ChannelRow, props: &Value) {
+         local.add_css_class("flat");
+         let saved_channel = c.clone();
+         local.connect_clicked(move |button| {
+-            let saved = app().channels.toggle_local_subscription(&saved_channel);
+-            button.set_label(if saved { "Saved locally" } else { "Save locally" });
++            match app().channels.toggle_local_subscription(&saved_channel) {
++                Ok(saved) => button.set_label(if saved { "Saved locally" } else { "Save locally" }),
++                Err(error) => app().toast(&format!("Could not save local subscription: {error}")),
++            }
+         });
+         row.subscribe.append(&local);
+ 
+diff --git a/crates/yt-app/src/ui/video.rs b/crates/yt-app/src/ui/video.rs
+index 001ba1f..e2075c3 100644
+--- a/crates/yt-app/src/ui/video.rs
++++ b/crates/yt-app/src/ui/video.rs
+@@ -58,6 +58,7 @@ impl Output {
+         let gl = Gl::load(&GlLoader::new()).ok_or("OpenGL lacks framebuffers")?;
+         // SAFETY: the context is current, and the display is GTK's.
+         let mut renderer = unsafe { RenderContext::new(mpv, wayland_display(widget))? };
++        tracing::info!("MPV OpenGL render context created");
+         // mpv calls this from its render thread; draw on the main loop.
+         let target = glib::SendWeakRef::from(widget.downgrade());
+         let pending = Arc::new(AtomicBool::new(false));
+@@ -128,6 +129,7 @@ impl Output {
+ 
+ impl Drop for Output {
+     fn drop(&mut self) {
++        tracing::info!("releasing MPV OpenGL render context");
+         self.context.make_current();
+         // GTK snapshots may still hold a texture. Release our references first,
+         // then free MPV's renderer while its GL context is still current.
+@@ -137,6 +139,7 @@ impl Drop for Output {
+             frame.buffer.delete(&self.gl);
+         }
+         gdk::GLContext::clear_current();
++        tracing::info!("MPV OpenGL render context released");
+     }
+ }
+ 
