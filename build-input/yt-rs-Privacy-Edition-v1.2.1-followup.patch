@@ -1,8 +1,74 @@
 diff --git a/crates/yt-app/src/app.rs b/crates/yt-app/src/app.rs
-index ea9bf6c..8a50aa5 100644
+index ea9bf6c..284fd36 100644
 --- a/crates/yt-app/src/app.rs
 +++ b/crates/yt-app/src/app.rs
-@@ -540,10 +540,24 @@ pub fn shutdown() {
+@@ -54,7 +54,6 @@ pub struct App {
+     pub gtk: adw::Application,
+     pub ext: Extensions,
+     pub http: reqwest::Client,
+-    pub session: Arc<Session>,
+     pub youtube: Arc<InnerTube>,
+     pub streams: Arc<Resolver>,
+     pub images: Rc<Images>,
+@@ -91,8 +90,6 @@ fn provide_services() {
+     yt_export::provide_rc::<App>(try_app);
+     yt_export::provide_arc::<InnerTube>(|| try_app().map(|a| a.youtube.clone()));
+     yt_export::provide_arc::<Resolver>(|| try_app().map(|a| a.streams.clone()));
+-    yt_export::provide_arc::<Session>(|| try_app().map(|a| a.session.clone()));
+-    yt_export::provide_arc::<OAuth>(|| try_app().map(|a| Arc::new(a.session.oauth().clone())));
+     yt_export::provide_rc::<Player>(|| try_app().map(|a| a.player.clone()));
+     yt_export::provide_arc::<crate::player::mpv::Mpv>(|| try_app().map(|a| a.player.mpv().clone()));
+     yt_export::provide_rc::<WatchTracker>(|| try_app().map(|a| a.tracker.clone()));
+@@ -109,10 +106,7 @@ impl App {
+         let t = std::time::Instant::now();
+         let step = |name: &str| tracing::debug!(target: "startup", "{name}: {:?}", t.elapsed());
+         let http = yt_core::http_client();
+-        let session = Arc::new(Session::load(
+-            OAuth::new(http.clone()),
+-            yt_core::paths::token_file(),
+-        ));
++        let session = Arc::new(Session::anonymous(OAuth::new(http.clone())));
+         let youtube = Arc::new(InnerTube::new(http.clone(), session.clone()));
+         // YT_RS_DRY_RUN=1: nothing that would change the account is sent.
+         if std::env::var_os("YT_RS_DRY_RUN").is_some_and(|v| v != "0") {
+@@ -143,7 +137,6 @@ impl App {
+             gtk: gtk_app.clone(),
+             ext: Extensions::default(),
+             http,
+-            session,
+             youtube,
+             streams,
+             images,
+@@ -198,13 +191,8 @@ impl App {
+         step("window");
+         app.ext.events.emit("app.ready", &Value::Null);
+ 
+-        // Home either way, as youtube.com: signed out, YouTube's own
+-        // picks, and "Sign in" at the top.
+-        app.ext
+-            .events
+-            .on("auth.signed_in", |_| crate::app::app().load_signed_in());
++        // All account state is disabled; the app starts with local pages.
+         app.navigate("home", Value::Null, false);
+-        let _ = app.ext.commands.run("auth.restore", Value::Null);
+         step("first page");
+         // Once the first frame is up, get the challenge solver ready for the
+         // first click.
+@@ -245,13 +233,6 @@ impl App {
+         step("presented");
+     }
+ 
+-    /// What the app shows for the signed-in user: their account (name and
+-    /// picture) and their subscriptions (for channel avatars).
+-    fn load_signed_in(self: &Rc<Self>) {
+-        social::load_account();
+-        self.channels.refresh();
+-    }
+-
+     #[export(skip = "a widget (plugins have app.window())")]
+     pub fn window(&self) -> Option<adw::ApplicationWindow> {
+         self.window.get().cloned()
+@@ -540,10 +521,24 @@ pub fn shutdown() {
              .finish_blocking(std::time::Duration::from_secs(3));
          app.settings.flush();
          app.watch_history.flush();
@@ -29,7 +95,7 @@ index ea9bf6c..8a50aa5 100644
          for window in app.gtk.windows() {
              window.destroy();
          }
-@@ -552,5 +566,6 @@ pub fn shutdown() {
+@@ -552,5 +547,6 @@ pub fn shutdown() {
          let installed = APP.with(|slot| slot.borrow_mut().take());
          drop(installed);
          drop(app);
@@ -37,10 +103,31 @@ index ea9bf6c..8a50aa5 100644
      }
  }
 diff --git a/crates/yt-app/src/channels.rs b/crates/yt-app/src/channels.rs
-index de054ac..039ce0d 100644
+index de054ac..380645b 100644
 --- a/crates/yt-app/src/channels.rs
 +++ b/crates/yt-app/src/channels.rs
-@@ -88,10 +88,11 @@ impl ChannelDirectory {
+@@ -25,7 +25,6 @@ const MAX_LOOKUPS: usize = 2;
+ pub struct ChannelDirectory {
+     by_key: RefCell<HashMap<String, ChannelRef>>,
+     subscriptions: RefCell<Vec<ChannelRef>>,
+-    account_subscriptions: RefCell<Vec<ChannelRef>>,
+     file: PathBuf,
+     subscriptions_file: PathBuf,
+     /// Names looked up (or being looked up) this session.
+@@ -73,12 +72,6 @@ impl ChannelDirectory {
+         self.subscriptions.borrow().clone()
+     }
+ 
+-    /// The signed-in YouTube list used only to draw its account subscribe
+-    /// buttons. It is never saved as the portable local list.
+-    pub fn account_subscriptions(&self) -> Vec<ChannelRef> {
+-        self.account_subscriptions.borrow().clone()
+-    }
+-
+     pub fn is_subscribed_locally(&self, channel_id: &str) -> bool {
+         self.subscriptions
+             .borrow()
+@@ -88,10 +81,11 @@ impl ChannelDirectory {
  
      /// Adds or removes a channel from the portable local subscription list.
      /// This never sends a subscription mutation to YouTube.
@@ -54,7 +141,7 @@ index de054ac..039ce0d 100644
          let subscribed = {
              let mut subscriptions = self.subscriptions.borrow_mut();
              if let Some(index) = subscriptions
-@@ -105,17 +106,20 @@ impl ChannelDirectory {
+@@ -105,48 +99,65 @@ impl ChannelDirectory {
                  true
              }
          };
@@ -69,24 +156,71 @@ index de054ac..039ce0d 100644
 +        Ok(subscribed)
      }
  
-     /// Imports FreeTube's line-delimited `.db` subscription export. Both the
-     /// current per-profile format and FreeTube's older channel-per-line format
-     /// are accepted; unknown fields are ignored.
+-    /// Imports FreeTube's line-delimited `.db` subscription export. Both the
+-    /// current per-profile format and FreeTube's older channel-per-line format
+-    /// are accepted; unknown fields are ignored.
++    /// Imports FreeTube's line-delimited profile export, older channel-per-line
++    /// export, or a textual subscription-cache.db. Unknown fields are ignored.
      pub fn import_freetube(&self, contents: &str) -> Result<usize, String> {
 -        let trimmed = contents.trim();
-+        let trimmed = contents.trim().trim_start_matches('\u{feff}');
++        let trimmed = contents.trim_start_matches('\u{feff}').trim();
          if trimmed.is_empty() {
              return Ok(0);
          }
-@@ -147,6 +151,7 @@ impl ChannelDirectory {
+-        let records: Vec<Value> = if trimmed.starts_with('[') {
+-            serde_json::from_str(trimmed).map_err(|e| format!("invalid FreeTube JSON: {e}"))?
+-        } else {
+-            trimmed
++        let mut records = match serde_json::from_str::<Value>(trimmed) {
++            Ok(Value::Array(records)) => records,
++            Ok(Value::Object(record)) => vec![Value::Object(record)],
++            Ok(_) => return Err("FreeTube file is not a subscription list".into()),
++            Err(_) => trimmed
+                 .lines()
+                 .filter(|line| !line.trim().is_empty())
+                 .map(|line| {
+                     serde_json::from_str(line)
+                         .map_err(|e| format!("invalid FreeTube database line: {e}"))
+                 })
+-                .collect::<Result<_, _>>()?
++                .collect::<Result<Vec<Value>, _>>()?,
+         };
+ 
++        let mut profiles = Vec::new();
++        for record in records.drain(..) {
++            if let Some(items) = record.get("profiles").and_then(Value::as_array) {
++                profiles.extend(items.iter().cloned());
++            } else {
++                profiles.push(record);
++            }
++        }
++
+         let mut imported = Vec::new();
+-        for record in records {
++        for record in profiles {
+             if let Some(items) = record.get("subscriptions").and_then(Value::as_array) {
+                 for item in items {
+                     if let Some(channel) = freetube_channel(item, "id", "name", "thumbnail") {
+                         imported.push(channel);
+                     }
+                 }
+-            } else if let Some(channel) =
++            }
++            if let Some(channel) =
+                 freetube_channel(&record, "channelId", "channelName", "channelThumbnail")
+             {
+                 imported.push(channel);
              }
++            if let Some(channel) = freetube_cache_channel(&record) {
++                imported.push(channel);
++            }
          }
  
 +        let before = self.subscriptions();
          let count = {
              let mut current = self.subscriptions.borrow_mut();
              let before = current.len();
-@@ -161,7 +166,10 @@ impl ChannelDirectory {
+@@ -161,7 +172,10 @@ impl ChannelDirectory {
              }
              current.len() - before
          };
@@ -98,7 +232,34 @@ index de054ac..039ce0d 100644
          self.announce_subscriptions();
          Ok(count)
      }
-@@ -244,18 +252,29 @@ impl ChannelDirectory {
+@@ -197,26 +211,6 @@ impl ChannelDirectory {
+         }
+     }
+ 
+-    /// Refreshes the optional signed-in account list for account controls.
+-    /// The local subscriptions shown in the portable edition are independent.
+-    pub fn refresh(self: &Rc<Self>) {
+-        let this = self.clone();
+-        runtime::spawn_local(async move {
+-            let youtube = app().youtube.clone();
+-            match runtime::background(async move { youtube.subscriptions().await }).await {
+-                Ok(channels) => {
+-                    for channel in &channels {
+-                        this.remember(channel);
+-                    }
+-                    *this.account_subscriptions.borrow_mut() = channels;
+-                    this.save();
+-                    this.announce_subscriptions();
+-                }
+-                Err(error) => tracing::warn!("couldn't load account subscriptions: {error}"),
+-            }
+-        });
+-    }
+-
+     fn push_subscription(&self, channel: ChannelRef) {
+         let Some(id) = channel.id.as_deref() else { return };
+         let mut subscriptions = self.subscriptions.borrow_mut();
+@@ -244,18 +238,29 @@ impl ChannelDirectory {
          }
      }
  
@@ -135,6 +296,131 @@ index de054ac..039ce0d 100644
      }
  
      /// Looks up a channel known only by name through one of its videos,
+@@ -354,6 +359,57 @@ fn freetube_channel(record: &Value, id_key: &str, name_key: &str, avatar_key: &s
+     })
+ }
+ 
++/// FreeTube's `subscription-cache.db` is keyed by channel ID and contains
++/// cached uploads/posts for subscribed channels rather than profile records.
++/// Its rows still provide a useful local import when the user selects that
++/// file directly.
++fn freetube_cache_channel(record: &Value) -> Option<ChannelRef> {
++    let id = record.get("_id")?.as_str()?.trim();
++    if id.len() != 24 || !id.starts_with("UC") || !id.is_ascii() {
++        return None;
++    }
++    let cached = ["videos", "liveStreams", "shorts", "communityPosts"]
++        .into_iter()
++        .filter_map(|key| record.get(key).and_then(Value::as_array))
++        .flat_map(|items| items.iter())
++        .find(Value::is_object);
++    let name = cached
++        .and_then(|item| {
++            ["author", "channelName", "name"]
++                .into_iter()
++                .find_map(|key| item.get(key).and_then(Value::as_str))
++        })
++        .filter(|name| !name.trim().is_empty())
++        .unwrap_or(id)
++        .trim()
++        .to_owned();
++    let avatar = cached.and_then(|item| {
++        ["authorThumbnail", "channelThumbnailUrl", "channelThumbnail"]
++            .into_iter()
++            .find_map(|key| item.get(key).and_then(thumbnail_url))
++    });
++    Some(ChannelRef {
++        id: Some(id.to_owned()),
++        name,
++        avatar,
++        ..ChannelRef::default()
++    })
++}
++
++fn thumbnail_url(value: &Value) -> Option<String> {
++    value
++        .as_str()
++        .or_else(|| {
++            value
++                .as_array()?
++                .iter()
++                .rev()
++                .find_map(|item| item.get("url").and_then(Value::as_str))
++        })
++        .filter(|url| url.starts_with("https://"))
++        .map(str::to_owned)
++}
++
+ /// The keys a channel is found by: its ID, handle and name.
+ fn keys(channel: &ChannelRef) -> Vec<String> {
+     [
+@@ -417,4 +473,25 @@ mod tests {
+         dir.remember(&channel(None, "Nobody", None, None));
+         assert_eq!(dir.lookup("Nobody"), None);
+     }
++
++    #[test]
++    fn imports_channel_rows_from_freetube_subscription_cache() {
++        let root = std::env::temp_dir().join(format!(
++            "yt-rs-subscription-import-{}-{}",
++            std::process::id(),
++            rand::random::<u64>()
++        ));
++        let dir = ChannelDirectory {
++            subscriptions_file: root.join("local_subscriptions.json"),
++            ..ChannelDirectory::default()
++        };
++        let data = r#"{"_id":"UCAAAAAAAAAAAAAAAAAAAAAA","videos":[{"author":"Cache Channel","authorThumbnail":"https://example.test/channel.jpg"}]}"#;
++        assert_eq!(dir.import_freetube(data).unwrap(), 1);
++        let imported = dir.subscriptions();
++        assert_eq!(imported.len(), 1);
++        assert_eq!(imported[0].id.as_deref(), Some("UCAAAAAAAAAAAAAAAAAAAAAA"));
++        assert_eq!(imported[0].name, "Cache Channel");
++        assert_eq!(dir.import_freetube(data).unwrap(), 0);
++        let _ = std::fs::remove_dir_all(root);
++    }
+ }
+diff --git a/crates/yt-app/src/commands.rs b/crates/yt-app/src/commands.rs
+index cc5f8e7..a4a69fe 100644
+--- a/crates/yt-app/src/commands.rs
++++ b/crates/yt-app/src/commands.rs
+@@ -566,36 +566,6 @@ pub fn register(this: &Rc<App>) {
+             .emit("watch.tracking", &json!({ "enabled": enabled }));
+         Ok(json!(enabled))
+     });
+-    c.register("auth.restore", |_| {
+-        crate::runtime::spawn_local(async {
+-            let app = app();
+-            let session = app.session.clone();
+-            match crate::runtime::background(async move { session.is_signed_in().await }).await {
+-                Ok(true) => app.ext.events.emit("auth.signed_in", &Value::Null),
+-                Ok(false) => {}
+-                Err(e) => app.toast_with(&json!({
+-                    "message": e.to_string(),
+-                    "action": { "label": "Try again", "command": "auth.restore" },
+-                })),
+-            }
+-        });
+-        Ok(Value::Null)
+-    });
+-    c.register("auth.sign_out", |_| {
+-        crate::runtime::spawn_local(async {
+-            let app = app();
+-            let session = app.session.clone();
+-            match crate::runtime::background(async move { session.sign_out().await }).await {
+-                Ok(()) => {
+-                    app.ext.events.emit("auth.signed_out", &Value::Null);
+-                    app.navigate("signin", Value::Null, false);
+-                }
+-                Err(e) => app.toast(&format!("Could not sign out: {e}")),
+-            }
+-        });
+-        Ok(Value::Null)
+-    });
+-
+     default_keys(this);
+ }
+ 
 diff --git a/crates/yt-app/src/images.rs b/crates/yt-app/src/images.rs
 index e73c7fc..75975c2 100644
 --- a/crates/yt-app/src/images.rs
@@ -337,7 +623,7 @@ index dc51757..d38c8c1 100644
      // One window per profile: a second launch focuses the running app, but a
      // separate profile (YT_RS_CONFIG_DIR) runs as its own instance.
 diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
-index c1e6a27..7c8da94 100644
+index c1e6a27..fbaa9cf 100644
 --- a/crates/yt-app/src/playback.rs
 +++ b/crates/yt-app/src/playback.rs
 @@ -206,7 +206,6 @@ fn start(video: Video) {
@@ -348,7 +634,18 @@ index c1e6a27..7c8da94 100644
      let generation = GENERATION.with(|g| {
          g.set(g.get() + 1);
          g.get()
-@@ -304,10 +303,15 @@ fn unplayable(video: Video, start: Option<f64>, error: yt_core::Error, generatio
+@@ -275,8 +274,8 @@ fn look_up(video: Video, start: Option<f64>, generation: u64) {
+     });
+ }
+ 
+-/// Says why YouTube won't play a video, with what to do about it: sign
+-/// in, join the channel, or wait for the stream to start (it then plays).
++/// Says why YouTube won't play a video, with what to do about it: join the
++/// channel, or wait for the stream to start (it then plays).
+ fn unplayable(video: Video, start: Option<f64>, error: yt_core::Error, generation: u64) {
+     use yt_core::error::{Error, Unplayable};
+     let Error::Unplayable {
+@@ -304,19 +303,15 @@ fn unplayable(video: Video, start: Option<f64>, error: yt_core::Error, generatio
                  }
              });
          }
@@ -356,18 +653,27 @@ index c1e6a27..7c8da94 100644
 -            &reason,
 -            action("Sign in", "app.navigate", json!({ "page": "signin" })),
 -        ),
-+        Unplayable::SignIn if !crate::social::signed_in() => {
-+            tracing::warn!(video_id = id, reason = %reason, "YouTube refused anonymous playback and requires sign-in");
+-        // Signed in, but YouTube wants to see the account's age confirmed.
+-        Unplayable::SignIn => failed(
+-            &reason,
+-            action(
+-                "Open on YouTube",
+-                "video.open_in_browser",
+-                json!({ "video": { "id": id } }),
+-            ),
+-        ),
++        Unplayable::SignIn => {
++            tracing::warn!(video_id = id, reason = %reason, "YouTube refused anonymous playback");
 +            failed(
 +                &format!(
-+                    "{reason}\n\nYouTube refused anonymous playback for this video. Optional sign-in may help; the account is handled by Google and its credentials use the operating-system keyring."
++                    "{reason}\n\nPrivacy Edition is local-only and does not sign in to YouTube. YouTube did not provide an anonymous stream for this video."
 +                ),
-+                action("Optional sign-in", "app.navigate", json!({ "page": "signin" })),
++                None,
 +            )
 +        }
-         // Signed in, but YouTube wants to see the account's age confirmed.
-         Unplayable::SignIn => failed(
-             &reason,
+         Unplayable::MembersOnly => {
+             let url = match channel_id {
+                 Some(channel) => format!("https://www.youtube.com/channel/{channel}/join"),
 diff --git a/crates/yt-app/src/player/mod.rs b/crates/yt-app/src/player/mod.rs
 index aae1201..864e338 100644
 --- a/crates/yt-app/src/player/mod.rs
@@ -436,8 +742,212 @@ index d20f393..ca93f4b 100644
          unsafe { ffi::mpv_render_context_update(self.ctx.as_ptr()) }
      }
  
+diff --git a/crates/yt-app/src/social.rs b/crates/yt-app/src/social.rs
+index 25fe1d8..c87922c 100644
+--- a/crates/yt-app/src/social.rs
++++ b/crates/yt-app/src/social.rs
+@@ -29,53 +29,37 @@ use crate::runtime;
+ thread_local! {
+     /// Vote tokens of comments whose thread was loaded, by comment ID.
+     static VOTES: RefCell<HashMap<String, VoteActions>> = RefCell::default();
+-    static ACCOUNT: RefCell<Option<Account>> = const { RefCell::new(None) };
+-    /// Whether a user is signed in (whether or not their account has
+-    /// loaded yet).
+-    static SIGNED_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+     /// The @handle of each watched video's channel, by video ID.
+     static OWNERS: RefCell<HashMap<String, String>> = RefCell::default();
+ }
+ 
+-/// Whether a user is signed in: what needs an account shows, or a way to
+-/// sign in instead.
++/// Account features are unavailable in the local-only edition.
+ #[yt_export::export("social")]
+ pub fn signed_in() -> bool {
+-    SIGNED_IN.with(std::cell::Cell::get)
++    false
+ }
+ 
+-/// A command that needs an account. Signed out, it offers to sign in
+-/// instead (`why`, with "Sign in", as youtube.com asks) and answers
+-/// `{ signed_in = false }`.
++/// Blocks commands that would change a YouTube account. They never open an
++/// account flow or send an authenticated request in Privacy Edition.
+ #[yt_export::export(skip = "wraps a command")]
+ pub fn needs_account(
+-    why: &'static str,
+-    command: impl Fn(Value) -> Result<Value, String> + 'static,
++    _why: &'static str,
++    _command: impl Fn(Value) -> Result<Value, String> + 'static,
+ ) -> impl Fn(Value) -> Result<Value, String> + 'static {
+-    move |args| {
+-        if signed_in() {
+-            return command(args);
+-        }
+-        offer_sign_in(why);
+-        Ok(json!({ "signed_in": false }))
++    move |_| {
++        Err("Account actions are disabled in the local-only Privacy Edition.".into())
+     }
+ }
+ 
+-/// A toast saying why to sign in, with "Sign in".
++/// Explains why an account-only action did not run.
+ #[yt_export::export("social")]
+-pub fn offer_sign_in(why: &str) {
+-    app().toast_with(&json!({
+-        "message": why,
+-        "action": { "label": "Sign in", "command": "app.navigate", "args": { "page": "signin" } },
+-    }));
++pub fn account_action_unavailable(_why: &str) {
++    app().toast("Account actions are disabled in the local-only Privacy Edition.");
+ }
+ 
+ #[yt_export::export(skip = "registers the built-in commands")]
+ pub fn register(this: &Rc<App>) {
+     let c = &this.ext.commands;
+-    c.register("account.info", |_| {
+-        Ok(ACCOUNT.with(|a| serde_json::to_value(&*a.borrow()).unwrap_or_default()))
+-    });
+     c.register("app.open_url", |args| {
+         let url = str_arg(&args, "url")?;
+         gtk::UriLauncher::new(url).launch(
+@@ -105,18 +89,6 @@ pub fn register(this: &Rc<App>) {
+     c.register("channels.lookup", |args| {
+         Ok(serde_json::to_value(app().channels.lookup(str_arg(&args, "key")?)).unwrap_or_default())
+     });
+-    this.ext
+-        .events
+-        .on("auth.signed_in", |_| SIGNED_IN.with(|s| s.set(true)));
+-    this.ext.events.on("auth.signed_out", |_| {
+-        SIGNED_IN.with(|s| s.set(false));
+-        ACCOUNT.with(|a| a.borrow_mut().take());
+-        VOTES.with(|v| v.borrow_mut().clear());
+-    });
+-    // The sidebar and avatars follow the user's subscriptions.
+-    this.ext
+-        .events
+-        .on("channel.subscription", |_| app().channels.refresh());
+     // The comments section follows the event, so a plugin can sort too.
+     c.register("comments.sort", |args| {
+         app().ext.events.emit("comments.sort_selected", &args);
+@@ -124,19 +96,19 @@ pub fn register(this: &Rc<App>) {
+     });
+     c.register(
+         "channel.subscribe",
+-        needs_account("Sign in to subscribe to this channel", |args| {
++        needs_account("Subscribe to a channel", |args| {
+             set_subscribed(&args, true)
+         }),
+     );
+     c.register(
+         "channel.unsubscribe",
+-        needs_account("Sign in to subscribe to this channel", |args| {
++        needs_account("Unsubscribe from a channel", |args| {
+             set_subscribed(&args, false)
+         }),
+     );
+     c.register(
+         "video.rate",
+-        needs_account("Sign in to make your opinion count", move |args| {
++        needs_account("Rate a video", move |args| {
+             let video_id = str_arg(&args, "video_id")?.to_owned();
+             let rating = match args.get("rating").and_then(Value::as_str).unwrap_or("like") {
+                 "like" => Rating::Like,
+@@ -166,7 +138,7 @@ pub fn register(this: &Rc<App>) {
+     );
+     c.register(
+         "comment.post",
+-        needs_account("Sign in to comment", move |args| {
++        needs_account("Post a comment", move |args| {
+             let video_id = str_arg(&args, "video_id")?.to_owned();
+             let text = comment_text(&args)?;
+             let (id, typed) = (video_id.clone(), text.clone());
+@@ -187,7 +159,7 @@ pub fn register(this: &Rc<App>) {
+     );
+     c.register(
+         "comment.reply",
+-        needs_account("Sign in to comment", move |args| {
++        needs_account("Reply to a comment", move |args| {
+             let video_id = str_arg(&args, "video_id")?.to_owned();
+             let parent_id = str_arg(&args, "parent_id")?.to_owned();
+             let text = comment_text(&args)?;
+@@ -222,7 +194,7 @@ pub fn register(this: &Rc<App>) {
+     });
+     c.register(
+         "comment.delete",
+-        needs_account("Sign in to manage your comments", move |args| {
++        needs_account("Delete a comment", move |args| {
+             let video_id = str_arg(&args, "video_id")?.to_owned();
+             let comment_id = str_arg(&args, "comment_id")?.to_owned();
+             let (id, comment) = (video_id.clone(), comment_id.clone());
+@@ -244,7 +216,7 @@ pub fn register(this: &Rc<App>) {
+     // { video_id, comment_id, thread, from: "none"|"like"|"dislike", to: ... }
+     c.register(
+         "comment.vote",
+-        needs_account("Sign in to make your opinion count", move |args| {
++        needs_account("Vote on a comment", move |args| {
+             let video_id = str_arg(&args, "video_id")?.to_owned();
+             let comment_id = str_arg(&args, "comment_id")?.to_owned();
+             let thread = args
+@@ -294,28 +266,9 @@ pub fn register(this: &Rc<App>) {
+     );
+ }
+ 
+-/// Loads the signed-in account (for the top bar and "is this my comment").
+-#[yt_export::export("social")]
+-pub fn load_account() {
+-    runtime::spawn_local(async {
+-        let youtube = app().youtube.clone();
+-        match runtime::background(async move { youtube.account().await }).await {
+-            Ok(Some(account)) => {
+-                ACCOUNT.with(|a| *a.borrow_mut() = Some(account.clone()));
+-                app()
+-                    .ext
+-                    .events
+-                    .emit("account.loaded", &json!({ "account": account }));
+-            }
+-            Ok(None) => {}
+-            Err(e) => tracing::warn!("couldn't load the account: {e}"),
+-        }
+-    });
+-}
+-
+ #[yt_export::export("social")]
+ pub fn account() -> Option<Account> {
+-    ACCOUNT.with(|a| a.borrow().clone())
++    None
+ }
+ 
+ /// Whether a comment author is the signed-in user (the TV client doesn't say,
+diff --git a/crates/yt-app/src/ui/channel.rs b/crates/yt-app/src/ui/channel.rs
+index 8b91331..2cf6381 100644
+--- a/crates/yt-app/src/ui/channel.rs
++++ b/crates/yt-app/src/ui/channel.rs
+@@ -8,7 +8,7 @@ use std::rc::Rc;
+ 
+ use adw::prelude::*;
+ use serde_json::{Value, json};
+-use yt_core::channel::{ChannelPage, ChannelTab};
++use yt_core::channel::{ChannelPage, ChannelTab, Subscription};
+ 
+ use super::aspect::AspectBin;
+ use super::{attach, attached, avatar};
+@@ -258,7 +258,12 @@ fn fill(view: &Rc<ChannelView>, page: ChannelPage) {
+             }
+         });
+         view.subscribe.append(&manage);
+-    } else if let Some(subscription) = &page.subscription {
++    } else if let Some(channel_id) = &channel.id {
++        let subscription = page.subscription.clone().unwrap_or_else(|| Subscription {
++            channel_id: channel_id.clone(),
++            subscribed: app().channels.is_subscribed_locally(channel_id),
++            ..Subscription::default()
++        });
+         view.subscribe.append(&app().ext.components.build(
+             "subscribe_button",
+             &json!({ "subscription": subscription, "channel_name": channel.name }),
 diff --git a/crates/yt-app/src/ui/channels_page.rs b/crates/yt-app/src/ui/channels_page.rs
-index e55e96c..d6adf9e 100644
+index e55e96c..d86695e 100644
 --- a/crates/yt-app/src/ui/channels_page.rs
 +++ b/crates/yt-app/src/ui/channels_page.rs
 @@ -17,6 +17,7 @@ const WIDTH: i32 = 1096;
@@ -455,7 +965,7 @@ index e55e96c..d6adf9e 100644
 -        .title("No subscriptions yet")
 -        .description("Channels you subscribe to show here.")
 +        .title("No local subscriptions")
-+        .description("Export subscriptions from FreeTube as FreeTube (.db), then import that file here. You can also save channels from search results.")
++        .description("Import FreeTube's exported subscriptions .db or its subscription-cache.db. You can also save channels from search results.")
          .visible(false)
          .build();
 +    let empty_import = gtk::Button::with_label("Import FreeTube subscriptions");
@@ -506,19 +1016,352 @@ index e55e96c..d6adf9e 100644
          });
          row.append(&button);
      }
-@@ -177,6 +188,7 @@ fn import_freetube() {
+@@ -166,18 +177,33 @@ fn import_freetube() {
+         Some("Cancel"),
+     );
+     let filter = gtk::FileFilter::new();
+-    filter.set_name(Some("FreeTube subscription database (*.db)"));
++    filter.set_name(Some("FreeTube data (*.db)"));
+     filter.add_pattern("*.db");
+     chooser.add_filter(&filter);
+     chooser.connect_response(move |chooser, response| {
+         if response == gtk::ResponseType::Accept
+             && let Some(path) = chooser.file().and_then(|file| file.path())
+         {
+-            match std::fs::read_to_string(&path)
++            let cache_file = path
++                .file_name()
++                .and_then(|name| name.to_str())
++                .is_some_and(|name| name.eq_ignore_ascii_case("subscription-cache.db"));
++            let result = std::fs::read(&path)
                  .map_err(|error| error.to_string())
-                 .and_then(|contents| app().channels.import_freetube(&contents))
-             {
-+                Ok(0) => app().toast("No new channels found. Export FreeTube subscriptions as FreeTube (.db) and try that file."),
+-                .and_then(|contents| app().channels.import_freetube(&contents))
+-            {
++                .and_then(|bytes| {
++                    if bytes.starts_with(b"SQLite format 3\0") {
++                        return Err("This is a SQLite database. Export subscriptions in FreeTube as FreeTube (.db), which is a text file.".into());
++                    }
++                    String::from_utf8(bytes)
++                        .map_err(|_| "The file is not FreeTube's text .db export.".to_owned())
++                        .and_then(|contents| app().channels.import_freetube(&contents))
++                });
++            match result {
++                Ok(0) if cache_file => app().toast("No new channels imported from subscription-cache.db; the cache may be empty or already imported. For the full list use FreeTube > Settings > Data > Export Subscriptions > FreeTube (.db)."),
++                Ok(0) => app().toast("No new channels found. Use FreeTube > Settings > Data > Export Subscriptions > FreeTube (.db)."),
++                Ok(count) if cache_file => app().toast(&format!("Imported {count} local channels from FreeTube's subscription cache")),
                  Ok(count) => app().toast(&format!("Imported {count} local subscriptions")),
++                Err(error) if cache_file => app().toast(&format!("FreeTube cache import failed: {error}. You can also import the exported FreeTube subscriptions .db.")),
                  Err(error) => app().toast(&format!("FreeTube import failed: {error}")),
              }
+         }
+diff --git a/crates/yt-app/src/ui/comments.rs b/crates/yt-app/src/ui/comments.rs
+index b35934d..043be8a 100644
+--- a/crates/yt-app/src/ui/comments.rs
++++ b/crates/yt-app/src/ui/comments.rs
+@@ -625,7 +625,7 @@ fn connect_comment(
+     reply_button.connect_clicked(move |_| {
+         let Some(view) = weak.upgrade() else { return };
+         if !social::signed_in() {
+-            return social::offer_sign_in("Sign in to comment");
++            return social::account_action_unavailable("comment");
+         }
+         let comment = view.comment.borrow();
+         let parent_id = if is_reply { comment.id.split('.').next().unwrap_or_default().to_owned() } else { comment.id.clone() };
+diff --git a/crates/yt-app/src/ui/feed.rs b/crates/yt-app/src/ui/feed.rs
+index d3f55af..7b1f4bb 100644
+--- a/crates/yt-app/src/ui/feed.rs
++++ b/crates/yt-app/src/ui/feed.rs
+@@ -127,12 +127,8 @@ pub fn build(props: &Value) -> gtk::Widget {
+     let retry = gtk::Button::with_label("Try again");
+     retry.add_css_class("pill-button");
+     retry.set_halign(gtk::Align::Center);
+-    // Signed out, a feed of the account's says so, with a way to sign in.
+-    let sign_in = super::signin::button();
+-    sign_in.set_halign(gtk::Align::Center);
+     let actions = gtk::Box::new(gtk::Orientation::Vertical, 0);
+     actions.append(&retry);
+-    actions.append(&sign_in);
+     status.set_child(Some(&actions));
+ 
+     let content = gtk::Stack::new();
+@@ -180,32 +176,6 @@ pub fn build(props: &Value) -> gtk::Widget {
+         scroller,
+     });
+     attach(&root, feed.clone());
+-    for event in ["auth.signed_in", "auth.signed_out"] {
+-        let weak = Rc::downgrade(&feed);
+-        let widget = root.downgrade();
+-        follow(&root, event, move |_| {
+-            if let Some(early) = EARLY_HOME.with(|e| e.borrow_mut().take()) {
+-                early.abort();
+-            }
+-            if let Some(feed) = weak.upgrade() {
+-                {
+-                    let mut state = feed.state.borrow_mut();
+-                    state.generation += 1;
+-                    state.auth_dirty = true;
+-                    state.loading = false;
+-                    state.preloaded = None;
+-                    state.sections.clear();
+-                    state.continuation = None;
+-                }
+-                feed.model.borrow().remove_all();
+-                rebuild_chips(&feed);
+-                feed.content.set_visible_child_name("loading");
+-                if widget.upgrade().is_some_and(|w| w.is_mapped()) {
+-                    reload(&feed);
+-                }
+-            }
+-        });
+-    }
+     // A video the user told YouTube they don't want goes, as on youtube.com.
+     let weak = Rc::downgrade(&feed);
+     follow(&root, "video.hidden", move |payload| {
+@@ -641,43 +611,38 @@ fn show_status(feed: &Feed, title: &str, description: &str, retry: bool) {
+     } else {
+         "video-display-symbolic"
+     }));
+-    show_actions(feed, retry, false);
++    show_actions(feed, retry);
+     feed.content.set_visible_child_name("status");
+ }
+ 
+-/// An empty Home (signed out, or with the history off), as youtube.com
+-/// shows it; signed out, with "Sign in" for a feed of one's own.
++/// An empty Home (or with the history off).
+ fn show_empty_home(feed: &Feed) {
+     feed.status.set_icon_name(Some("yt-search-symbolic"));
+     feed.status.set_title("Try searching to get started");
+     feed.status.set_description(Some(
+         "Start watching videos to help us build a feed of videos you\u{2019}ll love.",
+     ));
+-    show_actions(feed, false, !crate::social::signed_in());
++    show_actions(feed, false);
+     feed.content.set_visible_child_name("status");
+ }
+ 
+-/// What the feed is about, and a "Sign in" button, as youtube.com says it
+-/// signed out.
++/// What an account-only feed means in local-only mode.
+ fn show_signed_out(feed: &Feed) {
+-    let (icon, title, description) = super::signin::wording(&feed.state.borrow().browse_id);
++    let (icon, title, description) = super::local_mode::wording(&feed.state.borrow().browse_id);
+     feed.status.set_icon_name(Some(icon));
+     feed.status.set_title(title);
+     feed.status.set_description(Some(description));
+-    show_actions(feed, false, true);
++    show_actions(feed, false);
+     feed.content.set_visible_child_name("status");
+ }
+ 
+-/// The status page's buttons: "Try again", "Sign in".
+-fn show_actions(feed: &Feed, retry: bool, sign_in: bool) {
++/// The status page's retry button.
++fn show_actions(feed: &Feed, retry: bool) {
+     let Some(actions) = feed.status.child() else {
+         return;
+     };
+     if let Some(button) = actions.first_child() {
+         button.set_visible(retry);
+-        if let Some(button) = button.next_sibling() {
+-            button.set_visible(sign_in);
+-        }
+     }
+ }
+ 
+diff --git a/crates/yt-app/src/ui/library.rs b/crates/yt-app/src/ui/library.rs
+index 2fe10c7..824d87f 100644
+--- a/crates/yt-app/src/ui/library.rs
++++ b/crates/yt-app/src/ui/library.rs
+@@ -23,7 +23,7 @@ const ROW_LENGTH: usize = 20;
+ pub fn build_library(_props: &Value) -> gtk::Widget {
+     // Signed out, youtube.com's prompt: it is all the account's.
+     if !crate::social::signed_in() {
+-        let prompt = super::signin::prompt("library");
++        let prompt = super::local_mode::prompt("library");
+         prompt.set_widget_name("page-library");
+         return prompt;
+     }
+@@ -190,7 +190,7 @@ fn load_section(place: &gtk::Box, section: &'static str) {
+ pub fn build_playlists(props: &Value) -> gtk::Widget {
+     // The user's playlists need them signed in; a channel's don't.
+     if props.get("browse_id").is_none() && !crate::social::signed_in() {
+-        let prompt = super::signin::prompt("playlists");
++        let prompt = super::local_mode::prompt("playlists");
+         prompt.set_widget_name("page-playlists");
+         return prompt;
+     }
+diff --git a/crates/yt-app/src/ui/local_mode.rs b/crates/yt-app/src/ui/local_mode.rs
+new file mode 100644
+index 0000000..31658bd
+--- /dev/null
++++ b/crates/yt-app/src/ui/local_mode.rs
+@@ -0,0 +1,33 @@
++//! Explanations for account-owned pages that are unavailable in local-only mode.
++
++use adw::prelude::*;
++
++pub fn prompt(page: &str) -> gtk::Widget {
++    let (icon, title, description) = wording(page);
++    adw::StatusPage::builder()
++        .icon_name(icon)
++        .title(title)
++        .description(description)
++        .build()
++        .upcast()
++}
++
++pub fn wording(page: &str) -> (&'static str, &'static str, &'static str) {
++    match page {
++        "playlist" | "playlists" => (
++            "yt-playlist-symbolic",
++            "Account playlists are unavailable",
++            "Watch Later, Liked videos and account playlists need a YouTube account. Privacy Edition keeps history and subscriptions local and does not sign in.",
++        ),
++        "library" => (
++            "view-list-symbolic",
++            "Local library",
++            "Watch history and subscriptions are stored locally. Account playlists are unavailable in this edition.",
++        ),
++        _ => (
++            "view-list-symbolic",
++            "Account feed unavailable",
++            "This feed belongs to a YouTube account. Privacy Edition does not sign in; use local subscriptions and watch history instead.",
++        ),
++    }
++}
+diff --git a/crates/yt-app/src/ui/mod.rs b/crates/yt-app/src/ui/mod.rs
+index fbe65e0..22222ac 100644
+--- a/crates/yt-app/src/ui/mod.rs
++++ b/crates/yt-app/src/ui/mod.rs
+@@ -2,7 +2,6 @@
+ //! window is assembled from the registry by name, so plugins can replace or
+ //! wrap any part of it.
+ 
+-pub mod account;
+ pub mod ambient;
+ pub mod aspect;
+ pub mod avatar;
+@@ -45,7 +44,7 @@ pub mod shell;
+ pub mod shelves;
+ pub mod shortcuts;
+ pub mod sidebar;
+-pub mod signin;
++pub mod local_mode;
+ pub mod split;
+ pub mod subscribe;
+ pub mod toast;
+@@ -54,6 +53,7 @@ pub mod video;
+ pub mod video_input;
+ pub mod watch;
+ 
++use gtk::prelude::*;
+ use serde_json::{Value, json};
+ 
+ use crate::app::{App, app, try_app};
+@@ -70,7 +70,7 @@ pub fn register(app: &App) {
+         Component::new(sidebar::build_subscriptions),
+     );
+     c.define("topbar", Component::new(topbar::build));
+-    c.define("account_button", Component::new(account::build));
++    c.define("account_button", Component::new(empty_account_button));
+     c.define(
+         "feed",
+         Component::new(feed::build).with_update(feed::update),
+@@ -116,7 +116,6 @@ pub fn register(app: &App) {
+     );
+     c.define("player_controls", Component::new(controls::build));
+     c.define("player_settings", Component::new(player_settings::build));
+-    c.define("signin", Component::new(signin::build));
+     c.define(
+         "channel",
+         Component::new(channel::build).with_update(channel::update),
+@@ -222,14 +221,6 @@ pub fn register(app: &App) {
+             keep,
+         });
+     }
+-    pages.register(Page {
+-        name: "signin".into(),
+-        title: "Sign in".into(),
+-        component: None,
+-        args: Value::Null,
+-        keep: false,
+-    });
+-
+     let nav = |id: &str, title: &str, icon: &str, order: i32, section: &str| NavItem {
+         id: id.into(),
+         title: title.into(),
+@@ -302,6 +293,11 @@ pub fn register(app: &App) {
+     }
+ }
+ 
++/// The top bar keeps its extension slot, but has no account or sign-in UI.
++fn empty_account_button(_props: &Value) -> gtk::Widget {
++    gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast()
++}
++
+ /// Calls `handler` on every `event` for as long as `widget` exists.
+ ///
+ /// Prefer this to `events.on` for widgets that come and go (cards,
+diff --git a/crates/yt-app/src/ui/playlist_page.rs b/crates/yt-app/src/ui/playlist_page.rs
+index 4a0be0c..fa9454f 100644
+--- a/crates/yt-app/src/ui/playlist_page.rs
++++ b/crates/yt-app/src/ui/playlist_page.rs
+@@ -303,15 +303,13 @@ fn reload(view: &Rc<View>) {
+                 );
+                 fill(&view, page);
+             }
+-            // Watch later and Liked videos signed out.
++            // Watch later and Liked videos are account-owned playlists.
+             Err(yt_core::Error::NotSignedIn) => {
+-                let (icon, title, description) = super::signin::wording("playlist");
++                let (icon, title, description) = super::local_mode::wording("playlist");
+                 view.status.set_icon_name(Some(icon));
+                 view.status.set_title(title);
+                 view.status.set_description(Some(description));
+-                let button = super::signin::button();
+-                button.set_halign(gtk::Align::Center);
+-                view.status.set_child(Some(&button));
++                view.status.set_child(None::<&gtk::Widget>);
+                 view.content.set_visible_child_name("status");
+             }
+             Err(e) => {
 diff --git a/crates/yt-app/src/ui/search_results.rs b/crates/yt-app/src/ui/search_results.rs
-index d2bd9a1..48ad222 100644
+index d2bd9a1..6fb90da 100644
 --- a/crates/yt-app/src/ui/search_results.rs
 +++ b/crates/yt-app/src/ui/search_results.rs
-@@ -387,8 +387,10 @@ fn fill_channel(row: &ChannelRow, props: &Value) {
+@@ -20,7 +20,7 @@ use std::rc::Rc;
+ 
+ use adw::prelude::*;
+ use serde_json::{Value, json};
+-use yt_core::channel::{ChannelRef, Subscription};
++use yt_core::channel::ChannelRef;
+ use yt_core::search::{Correction, SearchChannel, SearchPlaylist, SearchShelf, SearchVideo};
+ use yt_core::text::{RichText, Run};
+ 
+@@ -330,7 +330,7 @@ pub fn build_channel(props: &Value) -> gtk::Widget {
+     });
+     attach(&root, row.clone());
+     let weak = Rc::downgrade(&row);
+-    on_click(&root, move || {
++    let open_channel = move || {
+         if let Some(row) = weak.upgrade() {
+             let c = row.channel.borrow().channel.clone();
+             run(
+@@ -338,7 +338,11 @@ pub fn build_channel(props: &Value) -> gtk::Widget {
+                 json!({ "channel_id": c.id, "handle": c.handle, "name": c.name }),
+             );
+         }
+-    });
++    };
++    // The subscribe control is a sibling of these targets. It must never
++    // bubble into a row-level channel navigation gesture.
++    on_click(&start, open_channel.clone());
++    on_click(&text, open_channel);
+     let weak = Rc::downgrade(&row);
+     follow(&root, "channels.updated", move |_| {
+         if let Some(row) = weak.upgrade() {
+@@ -387,24 +391,13 @@ fn fill_channel(row: &ChannelRow, props: &Value) {
          local.add_css_class("flat");
          let saved_channel = c.clone();
          local.connect_clicked(move |button| {
@@ -531,6 +1374,523 @@ index d2bd9a1..48ad222 100644
          });
          row.subscribe.append(&local);
  
+-        let subscribed = app()
+-            .channels
+-            .account_subscriptions()
+-            .iter()
+-            .any(|s| s.id.as_ref() == Some(id));
+-        let subscription = Subscription {
+-            channel_id: id.clone(),
+-            subscribed,
+-            ..Subscription::default()
+-        };
+-        let props = json!({ "subscription": subscription, "channel_name": c.name });
+-        row.subscribe
+-            .append(&app().ext.components.build("subscribe_button", &props));
+     }
+     *row.channel.borrow_mut() = item;
+ }
+diff --git a/crates/yt-app/src/ui/settings_page.rs b/crates/yt-app/src/ui/settings_page.rs
+index 15e5446..6b351ad 100644
+--- a/crates/yt-app/src/ui/settings_page.rs
++++ b/crates/yt-app/src/ui/settings_page.rs
+@@ -30,7 +30,6 @@ pub fn build(_props: &Value) -> gtk::Widget {
+     let slot = group.clone();
+     page.connect_map(move |_| slot.set_visible(sections.first_child().is_some()));
+     page.add(&group);
+-    page.add(&account());
+     page.add(&plugins());
+     page.add(&about());
+     page.upcast()
+@@ -138,42 +137,6 @@ fn downloads() -> adw::PreferencesGroup {
+     group
+ }
+ 
+-fn account() -> adw::PreferencesGroup {
+-    let group = adw::PreferencesGroup::builder().title("Account").build();
+-    let row = adw::ActionRow::new();
+-    let button = gtk::Button::new();
+-    button.add_css_class("pill-button");
+-    button.add_css_class("outline");
+-    button.set_valign(gtk::Align::Center);
+-    match crate::social::account() {
+-        Some(account) => {
+-            row.set_title(&account.name);
+-            row.set_subtitle(account.handle.as_deref().unwrap_or_default());
+-            let avatar = adw::Avatar::new(40, Some(&account.name), true);
+-            super::avatar::set(&avatar, &account.name, account.photo.as_deref());
+-            row.add_prefix(&avatar);
+-            button.set_label("Sign out");
+-            button.connect_clicked(|b| {
+-                let props = json!({
+-                    "title": "Sign out?",
+-                    "body": "yt-rs forgets your sign-in on this computer.",
+-                    "confirm": "Sign out",
+-                });
+-                super::dialog::confirm(b, &props, || run("auth.sign_out", Value::Null));
+-            });
+-        }
+-        None => {
+-            row.set_title("Not signed in");
+-            row.set_subtitle("Sign in for your feed, playlists, history and comments");
+-            button.set_label("Sign in");
+-            button.connect_clicked(|_| app().navigate("signin", Value::Null, true));
+-        }
+-    }
+-    row.add_suffix(&button);
+-    group.add(&row);
+-    group
+-}
+-
+ fn about() -> adw::PreferencesGroup {
+     let group = adw::PreferencesGroup::builder().title("About").build();
+     let version = adw::ActionRow::builder()
+diff --git a/crates/yt-app/src/ui/sidebar.rs b/crates/yt-app/src/ui/sidebar.rs
+index 8545c56..b6742f0 100644
+--- a/crates/yt-app/src/ui/sidebar.rs
++++ b/crates/yt-app/src/ui/sidebar.rs
+@@ -63,14 +63,6 @@ pub fn build(props: &Value) -> gtk::Widget {
+             fill(&items, mini);
+         }
+     });
+-    for event in ["auth.signed_in", "auth.signed_out"] {
+-        let weak = items.downgrade();
+-        app.ext.events.on(event, move |_| {
+-            if let Some(items) = weak.upgrade() {
+-                fill(&items, mini);
+-            }
+-        });
+-    }
+     let weak = items.downgrade();
+     app.ext.events.on("page.changed", move |payload| {
+         let page = payload
+@@ -89,15 +81,14 @@ fn fill(items: &gtk::Box, mini: bool) {
+     while let Some(child) = items.first_child() {
+         items.remove(&child);
+     }
+-    // Signed out, what needs an account goes, and youtube.com's sign-in
+-    // box comes after "You".
+-    let signed_in = crate::social::signed_in();
++    // Only local and public pages are available; account navigation is
++    // omitted because this edition has no YouTube sign-in flow.
+     let nav: Vec<NavItem> = app()
+         .ext
+         .pages
+         .nav()
+         .into_iter()
+-        .filter(|i| signed_in || !i.needs_account)
++        .filter(|i| !i.needs_account)
+         .collect();
+     // The rail is youtube.com's: the main pages, then "You".
+     if mini {
+@@ -112,10 +103,6 @@ fn fill(items: &gtk::Box, mini: bool) {
+                 if !section.is_empty() {
+                     items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                 }
+-                if section == "library" && !signed_in {
+-                    items.append(&sign_in_box());
+-                    items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+-                }
+                 if item.section == "library" {
+                     items.append(&you_heading());
+                 }
+@@ -123,33 +110,12 @@ fn fill(items: &gtk::Box, mini: bool) {
+             }
+             items.append(&nav_button(item, mini));
+         }
+-        if section == "library" && !signed_in {
+-            items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+-            items.append(&sign_in_box());
+-        }
+     }
+     if let Some(page) = app().current_page() {
+         highlight(items, &page, &app().current_args().unwrap_or_default());
+     }
+ }
+ 
+-/// "Sign in to like videos, comment, and subscribe.", as youtube.com's
+-/// sidebar has it signed out.
+-fn sign_in_box() -> gtk::Widget {
+-    let text = gtk::Label::new(Some("Sign in to like videos, comment, and subscribe."));
+-    text.set_wrap(true);
+-    text.set_xalign(0.0);
+-    text.set_max_width_chars(24);
+-    let button = super::signin::button();
+-    button.set_halign(gtk::Align::Start);
+-    let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
+-    column.add_css_class("sidebar-signin");
+-    column.set_widget_name("sidebar-signin");
+-    column.append(&text);
+-    column.append(&button);
+-    column.upcast()
+-}
+-
+ /// The "You" page's entry.
+ fn you() -> NavItem {
+     NavItem {
+diff --git a/crates/yt-app/src/ui/signin.rs b/crates/yt-app/src/ui/signin.rs
+deleted file mode 100644
+index 17979ad..0000000
+--- a/crates/yt-app/src/ui/signin.rs
++++ /dev/null
+@@ -1,176 +0,0 @@
+-//! The `signin` page: signs in the way a smart TV does. The user approves
+-//! the app by entering a short code at google.com/device. And what pages
+-//! that need an account show signed out: youtube.com's prompts.
+-
+-use gtk::prelude::*;
+-use serde_json::Value;
+-
+-use crate::app::app;
+-use crate::runtime;
+-
+-pub fn build(_props: &Value) -> gtk::Widget {
+-    let status = adw::StatusPage::builder()
+-        .icon_name("avatar-default-symbolic")
+-        .title("Sign in to YouTube")
+-        .description("Your home feed, subscriptions and history come from your account. You approve this app the way you'd sign in a smart TV: by entering a code in your browser.")
+-        .build();
+-    status.set_widget_name("page-signin");
+-
+-    let code = gtk::Label::new(None);
+-    code.add_css_class("signin-code");
+-    code.set_selectable(true);
+-    code.set_visible(false);
+-    let hint = gtk::Label::new(None);
+-    hint.add_css_class("dim");
+-    hint.set_wrap(true);
+-    hint.set_justify(gtk::Justification::Center);
+-    let start = gtk::Button::with_label("Sign in");
+-    start.add_css_class("suggested-action");
+-    start.add_css_class("pill-button");
+-    let open = gtk::Button::with_label("Open google.com/device");
+-    open.add_css_class("pill-button");
+-    open.set_visible(false);
+-
+-    let column = gtk::Box::new(gtk::Orientation::Vertical, 18);
+-    column.set_halign(gtk::Align::Center);
+-    column.append(&code);
+-    column.append(&hint);
+-    column.append(&open);
+-    column.append(&start);
+-    status.set_child(Some(&column));
+-
+-    open.connect_clicked(|button| {
+-        let url = button
+-            .tooltip_text()
+-            .map(|t| t.to_string())
+-            .unwrap_or_else(|| "https://www.google.com/device".into());
+-        gtk::UriLauncher::new(&url).launch(
+-            app().window().as_ref(),
+-            gtk::gio::Cancellable::NONE,
+-            |_| {},
+-        );
+-    });
+-    start.connect_clicked(sign_in_flow(&code, &hint, &open));
+-    status.upcast()
+-}
+-
+-/// The sign-in flow, run when "Sign in" is clicked.
+-fn sign_in_flow(
+-    code: &gtk::Label,
+-    hint: &gtk::Label,
+-    open: &gtk::Button,
+-) -> impl Fn(&gtk::Button) + 'static {
+-    let (code, hint, open) = (code.downgrade(), hint.downgrade(), open.downgrade());
+-    move |start| {
+-        let (Some(code), Some(hint), Some(open)) = (code.upgrade(), hint.upgrade(), open.upgrade())
+-        else {
+-            return;
+-        };
+-        start.set_sensitive(false);
+-        hint.set_label("Asking Google for a code…");
+-        let start = start.downgrade();
+-        runtime::spawn_local(async move {
+-            let session = app().session.clone();
+-            let oauth = session.oauth().clone();
+-            let device =
+-                match runtime::background(async move { oauth.request_device_code().await }).await {
+-                    Ok(device) => device,
+-                    Err(e) => {
+-                        hint.set_label(&format!("Couldn't start signing in: {e}"));
+-                        if let Some(start) = start.upgrade() {
+-                            start.set_sensitive(true);
+-                        }
+-                        return;
+-                    }
+-                };
+-            code.set_label(&device.user_code);
+-            code.set_visible(true);
+-            hint.set_label(&format!(
+-                "Go to {} and enter this code. Then pick the account or channel you want.",
+-                device.verification_url
+-            ));
+-            open.set_tooltip_text(Some(&device.verification_url));
+-            open.set_visible(true);
+-            if let Some(start) = start.upgrade() {
+-                start.set_visible(false);
+-            }
+-            let oauth = session.oauth().clone();
+-            let result = runtime::background(async move {
+-                let token = oauth.wait_for_approval(&device).await?;
+-                session.sign_in(token).await
+-            })
+-            .await;
+-            match result {
+-                Ok(()) => {
+-                    let app = app();
+-                    app.toast("Signed in");
+-                    app.ext.events.emit("auth.signed_in", &Value::Null);
+-                    app.navigate("home", Value::Null, false);
+-                }
+-                Err(e) => {
+-                    code.set_visible(false);
+-                    open.set_visible(false);
+-                    hint.set_label(&format!("{e}. Try again."));
+-                    if let Some(start) = start.upgrade() {
+-                        start.set_visible(true);
+-                        start.set_sensitive(true);
+-                    }
+-                }
+-            }
+-        });
+-    }
+-}
+-
+-/// The "Sign in" button youtube.com shows signed out: it opens the sign-in
+-/// page.
+-pub fn button() -> gtk::Button {
+-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+-    content.append(&gtk::Image::from_icon_name("yt-person-symbolic"));
+-    content.append(&gtk::Label::new(Some("Sign in")));
+-    let button = gtk::Button::builder()
+-        .child(&content)
+-        .css_classes(["pill-button", "outline", "signin-button"])
+-        .build();
+-    button.connect_clicked(|_| {
+-        app().navigate("signin", Value::Null, true);
+-    });
+-    button
+-}
+-
+-/// What a page that needs an account says signed out, as youtube.com says
+-/// it: its icon, title and description.
+-pub fn wording(page: &str) -> (&'static str, &'static str, &'static str) {
+-    match page {
+-        "subscriptions" | "FEsubscriptions" => (
+-            "view-list-symbolic",
+-            "Don\u{2019}t miss new videos",
+-            "Sign in to see updates from your favorite YouTube channels",
+-        ),
+-        "history" | "FEhistory" => (
+-            "yt-history-symbolic",
+-            "Keep track of what you watch",
+-            "Watch history isn\u{2019}t viewable when signed out.",
+-        ),
+-        _ => (
+-            "yt-library-symbolic",
+-            "Enjoy your favorite videos",
+-            "Sign in to access videos that you\u{2019}ve liked or saved",
+-        ),
+-    }
+-}
+-
+-/// A page's sign-in prompt (see [`wording`]).
+-pub fn prompt(page: &str) -> gtk::Widget {
+-    let (icon, title, description) = wording(page);
+-    let button = button();
+-    button.set_halign(gtk::Align::Center);
+-    let status = adw::StatusPage::builder()
+-        .icon_name(icon)
+-        .title(title)
+-        .description(description)
+-        .child(&button)
+-        .vexpand(true)
+-        .build();
+-    status.set_widget_name("signin-prompt");
+-    status.upcast()
+-}
+diff --git a/crates/yt-app/src/ui/subscribe.rs b/crates/yt-app/src/ui/subscribe.rs
+index 0911add..22b7610 100644
+--- a/crates/yt-app/src/ui/subscribe.rs
++++ b/crates/yt-app/src/ui/subscribe.rs
+@@ -1,136 +1,55 @@
+-//! The `subscribe_button` component. Every button for the same channel
+-//! follows the `channel.subscription` event, so they stay in sync.
+-
+-use std::cell::{Cell, RefCell};
+-use std::rc::Rc;
++//! Local subscription button shared by channel pages and search results.
+ 
+ use adw::prelude::*;
+-use serde_json::{Value, json};
+-use yt_core::channel::Subscription;
++use serde_json::Value;
++use yt_core::channel::ChannelRef;
+ 
+-use super::{attach, follow};
++use super::follow;
+ use crate::app::app;
+ 
+-struct SubscribeButton {
+-    /// The button itself, weakly: it owns this.
+-    button: gtk::glib::WeakRef<gtk::Button>,
+-    subscription: RefCell<Subscription>,
+-    channel_name: String,
+-    busy: Cell<bool>,
+-}
+-
+-/// Props: `{ subscription: { channel_id, subscribed, ... }, channel_name }`.
+ pub fn build(props: &Value) -> gtk::Widget {
+-    let subscription: Subscription = props
+-        .get("subscription")
+-        .and_then(|s| serde_json::from_value(s.clone()).ok())
+-        .unwrap_or_default();
+-    let button = gtk::Button::new();
++    let Some(id) = props
++        .pointer("/subscription/channel_id")
++        .and_then(Value::as_str)
++        .filter(|id| !id.is_empty())
++        .map(str::to_owned)
++    else {
++        return gtk::Button::with_label("Save locally").upcast();
++    };
++    let name = props
++        .get("channel_name")
++        .and_then(Value::as_str)
++        .filter(|name| !name.is_empty())
++        .unwrap_or(&id)
++        .to_owned();
++    let fallback = ChannelRef {
++        id: Some(id.clone()),
++        name,
++        ..ChannelRef::default()
++    };
++    let button = gtk::Button::with_label(if app().channels.is_subscribed_locally(&id) {
++        "Saved locally"
++    } else {
++        "Save locally"
++    });
+     button.add_css_class("subscribe-button");
+     button.add_css_class("pill-button");
+-    let this = Rc::new(SubscribeButton {
+-        button: button.downgrade(),
+-        subscription: RefCell::new(subscription),
+-        channel_name: props
+-            .get("channel_name")
+-            .and_then(Value::as_str)
+-            .unwrap_or("this channel")
+-            .to_owned(),
+-        busy: Cell::new(false),
+-    });
+-    show(&this);
+-    attach(&button, this.clone());
+ 
+-    let weak = Rc::downgrade(&this);
+-    button.connect_clicked(move |_| {
+-        if let Some(this) = weak.upgrade() {
+-            clicked(&this);
+-        }
+-    });
+-    let weak = Rc::downgrade(&this);
+-    follow(&button, "channel.subscription", move |payload| {
+-        let Some(this) = weak.upgrade() else { return };
+-        if payload.get("channel_id").and_then(Value::as_str)
+-            == Some(this.subscription.borrow().channel_id.as_str())
+-        {
+-            this.subscription.borrow_mut().subscribed = payload
+-                .get("subscribed")
+-                .and_then(Value::as_bool)
+-                .unwrap_or(false);
+-            this.busy.set(false);
+-            show(&this);
++    let saved_id = id.clone();
++    button.connect_clicked(move |button| {
++        let channel = app().channels.lookup(&saved_id).unwrap_or_else(|| fallback.clone());
++        match app().channels.toggle_local_subscription(&channel) {
++            Ok(saved) => button.set_label(if saved { "Saved locally" } else { "Save locally" }),
++            Err(error) => app().toast(&format!("Could not save local subscription: {error}")),
+         }
+     });
+-    let weak = Rc::downgrade(&this);
+-    follow(&button, "channel.subscription.failed", move |payload| {
+-        if let Some(this) = weak.upgrade()
+-            && payload.get("channel_id").and_then(Value::as_str)
+-                == Some(this.subscription.borrow().channel_id.as_str())
+-        {
+-            this.busy.set(false);
+-            show(&this);
++
++    let weak = button.downgrade();
++    follow(&button, "channels.updated", move |_| {
++        if let Some(button) = weak.upgrade() {
++            let saved = app().channels.is_subscribed_locally(&id);
++            button.set_label(if saved { "Saved locally" } else { "Save locally" });
+         }
+     });
+     button.upcast()
+ }
+-
+-fn show(this: &SubscribeButton) {
+-    let Some(button) = this.button.upgrade() else {
+-        return;
+-    };
+-    if this.subscription.borrow().subscribed {
+-        let content = adw::ButtonContent::builder()
+-            .icon_name("yt-bell-symbolic")
+-            .label("Subscribed")
+-            .build();
+-        button.set_child(Some(&content));
+-        button.add_css_class("subscribed");
+-    } else {
+-        button.set_label("Subscribe");
+-        button.remove_css_class("subscribed");
+-    }
+-    button.set_sensitive(!this.busy.get() && !this.subscription.borrow().channel_id.is_empty());
+-}
+-
+-fn clicked(this: &Rc<SubscribeButton>) {
+-    let Some(button) = this.button.upgrade() else {
+-        return;
+-    };
+-    if this.subscription.borrow().subscribed {
+-        // Unsubscribing asks first, as on youtube.com.
+-        let weak = Rc::downgrade(this);
+-        super::dialog::confirm(
+-            &button,
+-            &json!({
+-                "title": format!("Unsubscribe from {}?", this.channel_name),
+-                "confirm": "Unsubscribe",
+-            }),
+-            move || {
+-                if let Some(this) = weak.upgrade() {
+-                    send(&this, "channel.unsubscribe");
+-                }
+-            },
+-        );
+-    } else {
+-        send(this, "channel.subscribe");
+-    }
+-}
+-
+-fn send(this: &SubscribeButton, command: &str) {
+-    this.busy.set(true);
+-    show(this);
+-    let args = json!({ "subscription": *this.subscription.borrow() });
+-    match app().ext.commands.run(command, args) {
+-        // Signed out: it offered to sign in instead.
+-        Ok(answer) if answer.get("signed_in") == Some(&Value::Bool(false)) => {
+-            this.busy.set(false);
+-            show(this);
+-        }
+-        Ok(_) => {}
+-        Err(e) => {
+-            this.busy.set(false);
+-            show(this);
+-            app().toast(&e);
+-        }
+-    }
+-}
 diff --git a/crates/yt-app/src/ui/video.rs b/crates/yt-app/src/ui/video.rs
 index 001ba1f..e2075c3 100644
 --- a/crates/yt-app/src/ui/video.rs
@@ -559,3 +1919,145 @@ index 001ba1f..e2075c3 100644
      }
  }
  
+diff --git a/crates/yt-core/src/auth.rs b/crates/yt-core/src/auth.rs
+index 2db01f9..fd5ca99 100644
+--- a/crates/yt-core/src/auth.rs
++++ b/crates/yt-core/src/auth.rs
+@@ -286,6 +286,18 @@ impl Session {
+         }
+     }
+ 
++    /// Creates a session that is permanently anonymous and never consults
++    /// the operating-system keyring or a legacy token file.
++    #[export(skip = "creates an anonymous local-only session")]
++    pub fn anonymous(oauth: OAuth) -> Self {
++        let mut session = Self::load(oauth, PathBuf::new());
++        session.state = Mutex::new(SessionState {
++            loaded: true,
++            token: None,
++        });
++        session
++    }
++
+     #[export(skip = "a reference into the service (OAuth is exported itself)")]
+     pub fn oauth(&self) -> &OAuth {
+         &self.oauth
+diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
+index 87763c8..733146c 100644
+--- a/crates/yt-core/src/innertube.rs
++++ b/crates/yt-core/src/innertube.rs
+@@ -766,22 +766,55 @@ impl InnerTube {
+     /// [`crate::streams::preroll`].
+     pub async fn player_streams(&self, video_id: &str) -> Result<(Value, PlayerScript)> {
+         let cpn = crate::tracking::new_cpn();
+-        let script = self.player_script(false).await?;
+-        let resp = self.player_with(video_id, &cpn, &script).await?;
++        let mut script = self.player_script(false).await?;
++        let mut resp = self.player_with(video_id, &cpn, &script).await?;
+         // YouTube asks to "reload the page" when the script is out of date.
+         let outdated = resp
+             .pointer("/playabilityStatus/status")
+             .and_then(Value::as_str)
+             == Some("UNPLAYABLE")
+             && resp.get("streamingData").is_none();
+-        if !outdated {
+-            return Ok((resp, script));
++        if outdated {
++            let fresh = self.player_script(true).await?;
++            if fresh != script {
++                resp = self.player_with(video_id, &cpn, &fresh).await?;
++                script = fresh;
++            }
+         }
+-        let fresh = self.player_script(true).await?;
+-        if fresh == script {
+-            return Ok((resp, script));
++        // Try the public web client when the anonymous TV client gets a
++        // sign-in/bot wall. This sends no cookies or account credentials;
++        // YouTube can still refuse the request.
++        if !self.session.is_signed_in().await? && anonymous_login_wall(&resp) {
++            match self.player_web_with(video_id, &cpn, &script).await {
++                Ok(web) if has_streams(&web) => return Ok((web, script)),
++                Ok(_) => tracing::debug!(video_id, "anonymous WEB player returned no streams"),
++                Err(error) => tracing::debug!(video_id, error = %error, "anonymous WEB player fallback failed"),
++            }
+         }
+-        Ok((self.player_with(video_id, &cpn, &fresh).await?, fresh))
++        Ok((resp, script))
++    }
++
++    async fn player_web_with(
++        &self,
++        video_id: &str,
++        cpn: &str,
++        script: &PlayerScript,
++    ) -> Result<Value> {
++        let body = json!({
++            "videoId": video_id,
++            "cpn": cpn,
++            "contentCheckOk": true,
++            "racyCheckOk": true,
++            "playbackContext": {
++                "contentPlaybackContext": {
++                    "html5Preference": "HTML5_PREF_WANTS",
++                    "lactMilliseconds": "-1",
++                    "referer": format!("https://www.youtube.com/watch?v={video_id}"),
++                    "signatureTimestamp": script.sts,
++                }
++            },
++        });
++        self.call_web("player", body).await
+     }
+ 
+     async fn player_with(&self, video_id: &str, cpn: &str, script: &PlayerScript) -> Result<Value> {
+@@ -905,6 +938,29 @@ impl InnerTube {
+     }
+ }
+ 
++fn anonymous_login_wall(response: &Value) -> bool {
++    let status = response
++        .pointer("/playabilityStatus/status")
++        .and_then(Value::as_str)
++        .unwrap_or_default();
++    if status == "LOGIN_REQUIRED" {
++        return true;
++    }
++    let reason = response
++        .pointer("/playabilityStatus/reason")
++        .and_then(Value::as_str)
++        .unwrap_or_default()
++        .to_ascii_lowercase();
++    reason.contains("sign in") && (reason.contains("bot") || reason.contains("confirm"))
++}
++
++fn has_streams(response: &Value) -> bool {
++    response
++        .pointer("/streamingData")
++        .and_then(Value::as_object)
++        .is_some_and(|data| !data.is_empty())
++}
++
+ /// `body` with the context of a request from this TV app.
+ fn with_tv_context(client: TvClient, mut body: Value) -> Value {
+     if !body.is_object() {
+@@ -985,4 +1041,20 @@ mod tests {
+         assert!(needs_account("like/like", &json!({})));
+         assert!(needs_account("subscription/subscribe", &json!({})));
+     }
++
++    #[test]
++    fn detects_anonymous_bot_wall_without_treating_other_errors_as_login() {
++        assert!(anonymous_login_wall(&json!({
++            "playabilityStatus": {
++                "status": "LOGIN_REQUIRED",
++                "reason": "Sign in to confirm you're not a bot"
++            }
++        })));
++        assert!(!anonymous_login_wall(&json!({
++            "playabilityStatus": {
++                "status": "ERROR",
++                "reason": "The video is unavailable"
++            }
++        })));
++    }
+ }
