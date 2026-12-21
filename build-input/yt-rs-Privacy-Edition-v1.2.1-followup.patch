@@ -1,5 +1,5 @@
 diff --git a/crates/yt-app/src/app.rs b/crates/yt-app/src/app.rs
-index ea9bf6c..d8ba2fd 100644
+index ea9bf6c..8a50aa5 100644
 --- a/crates/yt-app/src/app.rs
 +++ b/crates/yt-app/src/app.rs
 @@ -540,10 +540,24 @@ pub fn shutdown() {
@@ -8,8 +8,10 @@ index ea9bf6c..d8ba2fd 100644
          app.watch_history.flush();
 -        // Stop MPV's active file and drain its client-event queue before the
 -        // renderer and the GTK window are torn down.
--        app.player.shutdown();
 +        tracing::info!("beginning GTK and MPV teardown");
++        // Stop the active file and drain MPV's client events while the GTK
++        // OpenGL renderer and its callback target are still alive.
+         app.player.shutdown();
 +        // Free the GL-backed render context while both the GTK window and the
 +        // MPV handle are still alive. The dock owns a cached player widget,
 +        // so destroying the window alone does not guarantee this happens.
@@ -24,9 +26,6 @@ index ea9bf6c..d8ba2fd 100644
 +        while let Some(child) = app.page_host.first_child() {
 +            app.page_host.remove(&child);
 +        }
-+        // Now no GTK page or dock can call the renderer. Stop MPV and drain
-+        // its client events before the handle is released.
-+        app.player.shutdown();
          for window in app.gtk.windows() {
              window.destroy();
          }
