@@ -3566,3 +3566,54 @@ diff --git a/crates/yt-core/examples/search.rs b/crates/yt-core/examples/search.
  
      let page = api.search(&query, &SearchFilters::default(), None).await?;
      show("all", &page);
+diff --git a/crates/yt-core/examples/home.rs b/crates/yt-core/examples/home.rs
+--- a/crates/yt-core/examples/home.rs
++++ b/crates/yt-core/examples/home.rs
+@@ -1,18 +1,11 @@
+-//! Prints the home feed of the saved sign-in: `cargo run -p yt-core --example home`.
++//! Prints the public home feed anonymously: `cargo run -p yt-core --example home`.
+ 
+-use std::sync::Arc;
+-
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::{HOME, InnerTube};
+ 
+ #[tokio::main]
+ async fn main() -> yt_core::Result<()> {
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let api = InnerTube::new(http, session);
++    let api = InnerTube::new(http);
+     let page = api.browse(HOME).await?;
+     for shelf in &page.shelves {
+         println!(
+diff --git a/crates/yt-core/examples/player.rs b/crates/yt-core/examples/player.rs
+--- a/crates/yt-core/examples/player.rs
++++ b/crates/yt-core/examples/player.rs
+@@ -1,9 +1,6 @@
+-//! Shows what a signed-in player response says about watch-time reporting,
++//! Shows what an anonymous player response says about watch-time reporting,
+ //! without reporting anything: `cargo run -p yt-core --example player -- VIDEO_ID`.
+ 
+-use std::sync::Arc;
+-
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ use yt_core::tracking::{self, Tracking};
+ 
+@@ -11,11 +8,7 @@
+ async fn main() -> yt_core::Result<()> {
+     let id = std::env::args().nth(1).expect("usage: player VIDEO_ID");
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let api = InnerTube::new(http, session);
++    let api = InnerTube::new(http);
+     let resp = api.player(&id, &tracking::new_cpn()).await?;
+     println!(
+         "playability: {:?}",
