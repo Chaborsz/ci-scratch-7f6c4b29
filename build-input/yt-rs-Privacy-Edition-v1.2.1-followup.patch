@@ -1,8 +1,28 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 343a6cb..df07f50 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -26,7 +26,6 @@ bytes = "1"
+ cairo-rs = "0.22"
+ base64 = "0.23"
+ directories = "6"
+-keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+ glib = "0.22"
+ gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+ adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
 diff --git a/crates/yt-app/src/app.rs b/crates/yt-app/src/app.rs
-index ea9bf6c..284fd36 100644
+index ea9bf6c..3c5b301 100644
 --- a/crates/yt-app/src/app.rs
 +++ b/crates/yt-app/src/app.rs
-@@ -54,7 +54,6 @@ pub struct App {
+@@ -14,7 +14,6 @@ use std::sync::Arc;
+ use adw::prelude::*;
+ use gtk::glib;
+ use serde_json::{Value, json};
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ use yt_core::streams::{Resolver, ResolverOptions};
+ 
+@@ -54,7 +53,6 @@ pub struct App {
      pub gtk: adw::Application,
      pub ext: Extensions,
      pub http: reqwest::Client,
@@ -10,7 +30,7 @@ index ea9bf6c..284fd36 100644
      pub youtube: Arc<InnerTube>,
      pub streams: Arc<Resolver>,
      pub images: Rc<Images>,
-@@ -91,8 +90,6 @@ fn provide_services() {
+@@ -91,8 +89,6 @@ fn provide_services() {
      yt_export::provide_rc::<App>(try_app);
      yt_export::provide_arc::<InnerTube>(|| try_app().map(|a| a.youtube.clone()));
      yt_export::provide_arc::<Resolver>(|| try_app().map(|a| a.streams.clone()));
@@ -19,7 +39,7 @@ index ea9bf6c..284fd36 100644
      yt_export::provide_rc::<Player>(|| try_app().map(|a| a.player.clone()));
      yt_export::provide_arc::<crate::player::mpv::Mpv>(|| try_app().map(|a| a.player.mpv().clone()));
      yt_export::provide_rc::<WatchTracker>(|| try_app().map(|a| a.tracker.clone()));
-@@ -109,10 +106,7 @@ impl App {
+@@ -109,16 +105,7 @@ impl App {
          let t = std::time::Instant::now();
          let step = |name: &str| tracing::debug!(target: "startup", "{name}: {:?}", t.elapsed());
          let http = yt_core::http_client();
@@ -27,11 +47,17 @@ index ea9bf6c..284fd36 100644
 -            OAuth::new(http.clone()),
 -            yt_core::paths::token_file(),
 -        ));
-+        let session = Arc::new(Session::anonymous(OAuth::new(http.clone())));
-         let youtube = Arc::new(InnerTube::new(http.clone(), session.clone()));
-         // YT_RS_DRY_RUN=1: nothing that would change the account is sent.
-         if std::env::var_os("YT_RS_DRY_RUN").is_some_and(|v| v != "0") {
-@@ -143,7 +137,6 @@ impl App {
+-        let youtube = Arc::new(InnerTube::new(http.clone(), session.clone()));
+-        // YT_RS_DRY_RUN=1: nothing that would change the account is sent.
+-        if std::env::var_os("YT_RS_DRY_RUN").is_some_and(|v| v != "0") {
+-            tracing::warn!("dry run: changes to the account are not sent");
+-            youtube.set_dry_run(true);
+-        }
++        let youtube = Arc::new(InnerTube::new(http.clone()));
+         let streams = Arc::new(Resolver::new(
+             youtube.clone(),
+             ResolverOptions::default(),
+@@ -143,7 +130,6 @@ impl App {
              gtk: gtk_app.clone(),
              ext: Extensions::default(),
              http,
@@ -39,7 +65,7 @@ index ea9bf6c..284fd36 100644
              youtube,
              streams,
              images,
-@@ -198,13 +191,8 @@ impl App {
+@@ -198,13 +184,8 @@ impl App {
          step("window");
          app.ext.events.emit("app.ready", &Value::Null);
  
@@ -54,7 +80,7 @@ index ea9bf6c..284fd36 100644
          step("first page");
          // Once the first frame is up, get the challenge solver ready for the
          // first click.
-@@ -245,13 +233,6 @@ impl App {
+@@ -245,13 +226,6 @@ impl App {
          step("presented");
      }
  
@@ -68,7 +94,7 @@ index ea9bf6c..284fd36 100644
      #[export(skip = "a widget (plugins have app.window())")]
      pub fn window(&self) -> Option<adw::ApplicationWindow> {
          self.window.get().cloned()
-@@ -540,10 +521,24 @@ pub fn shutdown() {
+@@ -540,10 +514,24 @@ pub fn shutdown() {
              .finish_blocking(std::time::Duration::from_secs(3));
          app.settings.flush();
          app.watch_history.flush();
@@ -95,7 +121,7 @@ index ea9bf6c..284fd36 100644
          for window in app.gtk.windows() {
              window.destroy();
          }
-@@ -552,5 +547,6 @@ pub fn shutdown() {
+@@ -552,5 +540,6 @@ pub fn shutdown() {
          let installed = APP.with(|slot| slot.borrow_mut().take());
          drop(installed);
          drop(app);
@@ -103,7 +129,7 @@ index ea9bf6c..284fd36 100644
      }
  }
 diff --git a/crates/yt-app/src/channels.rs b/crates/yt-app/src/channels.rs
-index de054ac..380645b 100644
+index de054ac..9684a85 100644
 --- a/crates/yt-app/src/channels.rs
 +++ b/crates/yt-app/src/channels.rs
 @@ -25,7 +25,6 @@ const MAX_LOOKUPS: usize = 2;
@@ -141,7 +167,7 @@ index de054ac..380645b 100644
          let subscribed = {
              let mut subscriptions = self.subscriptions.borrow_mut();
              if let Some(index) = subscriptions
-@@ -105,48 +99,65 @@ impl ChannelDirectory {
+@@ -105,48 +99,85 @@ impl ChannelDirectory {
                  true
              }
          };
@@ -159,8 +185,8 @@ index de054ac..380645b 100644
 -    /// Imports FreeTube's line-delimited `.db` subscription export. Both the
 -    /// current per-profile format and FreeTube's older channel-per-line format
 -    /// are accepted; unknown fields are ignored.
-+    /// Imports FreeTube's line-delimited profile export, older channel-per-line
-+    /// export, or a textual subscription-cache.db. Unknown fields are ignored.
++    /// Imports FreeTube's line-delimited profile database or export, older
++    /// channel-per-line export, or rows from subscription-cache.db.
      pub fn import_freetube(&self, contents: &str) -> Result<usize, String> {
 -        let trimmed = contents.trim();
 +        let trimmed = contents.trim_start_matches('\u{feff}').trim();
@@ -186,8 +212,28 @@ index de054ac..380645b 100644
 +                .collect::<Result<Vec<Value>, _>>()?,
          };
  
-+        let mut profiles = Vec::new();
++        // FreeTube stores profiles in a NeDB append-only file. Repeated
++        // documents replace older versions, and tombstones remove them.
++        let mut latest = Vec::new();
++        let mut positions = HashMap::<String, usize>::new();
 +        for record in records.drain(..) {
++            let Some(id) = record.get("_id").and_then(Value::as_str) else {
++                latest.push(record);
++                continue;
++            };
++            if record.get("_deleted").and_then(Value::as_bool) == Some(true) {
++                if let Some(index) = positions.remove(id) {
++                    latest[index] = Value::Null;
++                }
++            } else if let Some(index) = positions.get(id).copied() {
++                latest[index] = record;
++            } else {
++                positions.insert(id.to_owned(), latest.len());
++                latest.push(record);
++            }
++        }
++        let mut profiles = Vec::new();
++        for record in latest.into_iter().filter(|record| !record.is_null()) {
 +            if let Some(items) = record.get("profiles").and_then(Value::as_array) {
 +                profiles.extend(items.iter().cloned());
 +            } else {
@@ -220,7 +266,7 @@ index de054ac..380645b 100644
          let count = {
              let mut current = self.subscriptions.borrow_mut();
              let before = current.len();
-@@ -161,7 +172,10 @@ impl ChannelDirectory {
+@@ -161,7 +192,10 @@ impl ChannelDirectory {
              }
              current.len() - before
          };
@@ -232,7 +278,7 @@ index de054ac..380645b 100644
          self.announce_subscriptions();
          Ok(count)
      }
-@@ -197,26 +211,6 @@ impl ChannelDirectory {
+@@ -197,26 +231,6 @@ impl ChannelDirectory {
          }
      }
  
@@ -259,7 +305,7 @@ index de054ac..380645b 100644
      fn push_subscription(&self, channel: ChannelRef) {
          let Some(id) = channel.id.as_deref() else { return };
          let mut subscriptions = self.subscriptions.borrow_mut();
-@@ -244,18 +238,29 @@ impl ChannelDirectory {
+@@ -244,18 +258,29 @@ impl ChannelDirectory {
          }
      }
  
@@ -296,7 +342,7 @@ index de054ac..380645b 100644
      }
  
      /// Looks up a channel known only by name through one of its videos,
-@@ -354,6 +359,57 @@ fn freetube_channel(record: &Value, id_key: &str, name_key: &str, avatar_key: &s
+@@ -354,6 +379,57 @@ fn freetube_channel(record: &Value, id_key: &str, name_key: &str, avatar_key: &s
      })
  }
  
@@ -354,10 +400,53 @@ index de054ac..380645b 100644
  /// The keys a channel is found by: its ID, handle and name.
  fn keys(channel: &ChannelRef) -> Vec<String> {
      [
-@@ -417,4 +473,25 @@ mod tests {
+@@ -417,4 +493,68 @@ mod tests {
          dir.remember(&channel(None, "Nobody", None, None));
          assert_eq!(dir.lookup("Nobody"), None);
      }
++
++    #[test]
++    fn imports_profile_subscriptions_from_freetube_profiles_db() {
++        let root = std::env::temp_dir().join(format!(
++            "yt-rs-profile-import-{}-{}",
++            std::process::id(),
++            rand::random::<u64>()
++        ));
++        let dir = ChannelDirectory {
++            subscriptions_file: root.join("local_subscriptions.json"),
++            ..ChannelDirectory::default()
++        };
++        let data = r#"{"_id":"main","name":"All Channels","subscriptions":[{"id":"UCBBBBBBBBBBBBBBBBBBBBBB","name":"Profile Channel","thumbnail":"https://example.test/profile.jpg"}]}"#;
++        assert_eq!(dir.import_freetube(data).unwrap(), 1);
++        let imported = dir.subscriptions();
++        assert_eq!(imported.len(), 1);
++        assert_eq!(imported[0].id.as_deref(), Some("UCBBBBBBBBBBBBBBBBBBBBBB"));
++        assert_eq!(imported[0].name, "Profile Channel");
++        let _ = std::fs::remove_dir_all(root);
++    }
++
++    #[test]
++    fn profiles_db_uses_latest_nedb_profile_record() {
++        let root = std::env::temp_dir().join(format!(
++            "yt-rs-profile-update-{}-{}",
++            std::process::id(),
++            rand::random::<u64>()
++        ));
++        let dir = ChannelDirectory {
++            subscriptions_file: root.join("local_subscriptions.json"),
++            ..ChannelDirectory::default()
++        };
++        let data = concat!(
++            r#"{"_id":"main","subscriptions":[{"id":"UCOLD","name":"Old Channel"}]}"#,
++            "\n",
++            r#"{"_id":"main","subscriptions":[{"id":"UCNEW","name":"New Channel"}]}"#
++        );
++        assert_eq!(dir.import_freetube(data).unwrap(), 1);
++        let imported = dir.subscriptions();
++        assert_eq!(imported.len(), 1);
++        assert_eq!(imported[0].id.as_deref(), Some("UCNEW"));
++        let _ = std::fs::remove_dir_all(root);
++    }
 +
 +    #[test]
 +    fn imports_channel_rows_from_freetube_subscription_cache() {
@@ -947,7 +1036,7 @@ index 8b91331..2cf6381 100644
              "subscribe_button",
              &json!({ "subscription": subscription, "channel_name": channel.name }),
 diff --git a/crates/yt-app/src/ui/channels_page.rs b/crates/yt-app/src/ui/channels_page.rs
-index e55e96c..d86695e 100644
+index e55e96c..19c1be9 100644
 --- a/crates/yt-app/src/ui/channels_page.rs
 +++ b/crates/yt-app/src/ui/channels_page.rs
 @@ -17,6 +17,7 @@ const WIDTH: i32 = 1096;
@@ -965,7 +1054,7 @@ index e55e96c..d86695e 100644
 -        .title("No subscriptions yet")
 -        .description("Channels you subscribe to show here.")
 +        .title("No local subscriptions")
-+        .description("Import FreeTube's exported subscriptions .db or its subscription-cache.db. You can also save channels from search results.")
++        .description("Import FreeTube's subscriptions export or profiles.db. subscription-cache.db only stores cached channel posts and may not include your full list.")
          .visible(false)
          .build();
 +    let empty_import = gtk::Button::with_label("Import FreeTube subscriptions");
@@ -1021,7 +1110,7 @@ index e55e96c..d86695e 100644
      );
      let filter = gtk::FileFilter::new();
 -    filter.set_name(Some("FreeTube subscription database (*.db)"));
-+    filter.set_name(Some("FreeTube data (*.db)"));
++    filter.set_name(Some("FreeTube profile and export files (*.db)"));
      filter.add_pattern("*.db");
      chooser.add_filter(&filter);
      chooser.connect_response(move |chooser, response| {
@@ -1039,25 +1128,34 @@ index e55e96c..d86695e 100644
 -            {
 +                .and_then(|bytes| {
 +                    if bytes.starts_with(b"SQLite format 3\0") {
-+                        return Err("This is a SQLite database. Export subscriptions in FreeTube as FreeTube (.db), which is a text file.".into());
++                        return Err("This file is binary, but FreeTube profile and export .db files are newline-delimited JSON.".into());
 +                    }
 +                    String::from_utf8(bytes)
 +                        .map_err(|_| "The file is not FreeTube's text .db export.".to_owned())
 +                        .and_then(|contents| app().channels.import_freetube(&contents))
 +                });
 +            match result {
-+                Ok(0) if cache_file => app().toast("No new channels imported from subscription-cache.db; the cache may be empty or already imported. For the full list use FreeTube > Settings > Data > Export Subscriptions > FreeTube (.db)."),
-+                Ok(0) => app().toast("No new channels found. Use FreeTube > Settings > Data > Export Subscriptions > FreeTube (.db)."),
-+                Ok(count) if cache_file => app().toast(&format!("Imported {count} local channels from FreeTube's subscription cache")),
++                Ok(0) if cache_file => app().toast("No new channels found in subscription-cache.db. FreeTube uses that file only for cached uploads and posts; import profiles.db or use Settings > Data > Export Subscriptions > FreeTube (.db) for the full list."),
++                Ok(0) => app().toast("No new channels found. Choose FreeTube's profiles.db or export subscriptions in Settings > Data > Export Subscriptions > FreeTube (.db)."),
++                Ok(count) if cache_file => app().toast(&format!("Imported {count} channels found in FreeTube's cache; this may not include your full list")),
                  Ok(count) => app().toast(&format!("Imported {count} local subscriptions")),
-+                Err(error) if cache_file => app().toast(&format!("FreeTube cache import failed: {error}. You can also import the exported FreeTube subscriptions .db.")),
++                Err(error) if cache_file => app().toast(&format!("FreeTube cache import failed: {error}. Import profiles.db or the exported FreeTube subscriptions .db instead.")),
                  Err(error) => app().toast(&format!("FreeTube import failed: {error}")),
              }
          }
 diff --git a/crates/yt-app/src/ui/comments.rs b/crates/yt-app/src/ui/comments.rs
-index b35934d..043be8a 100644
+index b35934d..16e43d9 100644
 --- a/crates/yt-app/src/ui/comments.rs
 +++ b/crates/yt-app/src/ui/comments.rs
+@@ -152,7 +152,7 @@ fn configure(section: &Rc<Section>, props: &Value) {
+     while let Some(child) = section.composer.first_child() {
+         section.composer.remove(&child);
+     }
+-    // Signed out, no "Add a comment...", as on youtube.com.
++    // Comment entry is hidden because this edition has no account actions.
+     if social::signed_in() {
+         section.composer.append(
+             &app()
 @@ -625,7 +625,7 @@ fn connect_comment(
      reply_button.connect_clicked(move |_| {
          let Some(view) = weak.upgrade() else { return };
@@ -1068,9 +1166,18 @@ index b35934d..043be8a 100644
          let comment = view.comment.borrow();
          let parent_id = if is_reply { comment.id.split('.').next().unwrap_or_default().to_owned() } else { comment.id.clone() };
 diff --git a/crates/yt-app/src/ui/feed.rs b/crates/yt-app/src/ui/feed.rs
-index d3f55af..7b1f4bb 100644
+index d3f55af..c089ca5 100644
 --- a/crates/yt-app/src/ui/feed.rs
 +++ b/crates/yt-app/src/ui/feed.rs
+@@ -73,7 +73,7 @@ struct State {
+     loading: bool,
+     /// Bumped on reload, so responses for an older load are ignored.
+     generation: u64,
+-    /// Kept pages must refresh after switching between accounts/signed out.
++    /// Kept pages must refresh after a local-only feed changes.
+     auth_dirty: bool,
+ }
+ 
 @@ -127,12 +127,8 @@ pub fn build(props: &Value) -> gtk::Widget {
      let retry = gtk::Button::with_label("Try again");
      retry.add_css_class("pill-button");
@@ -1117,6 +1224,15 @@ index d3f55af..7b1f4bb 100644
      // A video the user told YouTube they don't want goes, as on youtube.com.
      let weak = Rc::downgrade(&feed);
      follow(&root, "video.hidden", move |payload| {
+@@ -396,7 +366,7 @@ fn reload(feed: &Rc<Feed>) {
+                     load_more_shelves(&feed);
+                 }
+             }
+-            Err(yt_core::Error::NotSignedIn) => show_signed_out(&feed),
++            Err(yt_core::Error::AccountUnavailable) => show_account_unavailable(&feed),
+             Err(e) => show_status(&feed, "Couldn't load the feed", &e.to_string(), true),
+         }
+     });
 @@ -641,43 +611,38 @@ fn show_status(feed: &Feed, title: &str, description: &str, retry: bool) {
      } else {
          "video-display-symbolic"
@@ -1142,9 +1258,10 @@ index d3f55af..7b1f4bb 100644
  
 -/// What the feed is about, and a "Sign in" button, as youtube.com says it
 -/// signed out.
-+/// What an account-only feed means in local-only mode.
- fn show_signed_out(feed: &Feed) {
+-fn show_signed_out(feed: &Feed) {
 -    let (icon, title, description) = super::signin::wording(&feed.state.borrow().browse_id);
++/// Shows why an account-only feed is unavailable in local-only mode.
++fn show_account_unavailable(feed: &Feed) {
 +    let (icon, title, description) = super::local_mode::wording(&feed.state.borrow().browse_id);
      feed.status.set_icon_name(Some(icon));
      feed.status.set_title(title);
@@ -1170,12 +1287,15 @@ index d3f55af..7b1f4bb 100644
  }
  
 diff --git a/crates/yt-app/src/ui/library.rs b/crates/yt-app/src/ui/library.rs
-index 2fe10c7..824d87f 100644
+index 2fe10c7..f051ed2 100644
 --- a/crates/yt-app/src/ui/library.rs
 +++ b/crates/yt-app/src/ui/library.rs
-@@ -23,7 +23,7 @@ const ROW_LENGTH: usize = 20;
+@@ -21,9 +21,9 @@ const ROW_LENGTH: usize = 20;
+ 
+ /// The `library` component.
  pub fn build_library(_props: &Value) -> gtk::Widget {
-     // Signed out, youtube.com's prompt: it is all the account's.
+-    // Signed out, youtube.com's prompt: it is all the account's.
++    // Account-owned pages stay unavailable; local history remains available.
      if !crate::social::signed_in() {
 -        let prompt = super::signin::prompt("library");
 +        let prompt = super::local_mode::prompt("library");
@@ -1193,7 +1313,7 @@ index 2fe10c7..824d87f 100644
      }
 diff --git a/crates/yt-app/src/ui/local_mode.rs b/crates/yt-app/src/ui/local_mode.rs
 new file mode 100644
-index 0000000..31658bd
+index 0000000..1a8d7e9
 --- /dev/null
 +++ b/crates/yt-app/src/ui/local_mode.rs
 @@ -0,0 +1,33 @@
@@ -1216,7 +1336,7 @@ index 0000000..31658bd
 +        "playlist" | "playlists" => (
 +            "yt-playlist-symbolic",
 +            "Account playlists are unavailable",
-+            "Watch Later, Liked videos and account playlists need a YouTube account. Privacy Edition keeps history and subscriptions local and does not sign in.",
++            "Watch Later, Liked videos and account playlists need a YouTube account. Privacy Edition keeps history and subscriptions on this device; it has no account login.",
 +        ),
 +        "library" => (
 +            "view-list-symbolic",
@@ -1226,12 +1346,12 @@ index 0000000..31658bd
 +        _ => (
 +            "view-list-symbolic",
 +            "Account feed unavailable",
-+            "This feed belongs to a YouTube account. Privacy Edition does not sign in; use local subscriptions and watch history instead.",
++            "This feed belongs to a YouTube account. Use local subscriptions and watch history instead.",
 +        ),
 +    }
 +}
 diff --git a/crates/yt-app/src/ui/mod.rs b/crates/yt-app/src/ui/mod.rs
-index fbe65e0..22222ac 100644
+index fbe65e0..ea6f9b6 100644
 --- a/crates/yt-app/src/ui/mod.rs
 +++ b/crates/yt-app/src/ui/mod.rs
 @@ -2,7 +2,6 @@
@@ -1295,7 +1415,7 @@ index fbe65e0..22222ac 100644
      }
  }
  
-+/// The top bar keeps its extension slot, but has no account or sign-in UI.
++/// The top bar keeps its extension slot and omits account controls.
 +fn empty_account_button(_props: &Value) -> gtk::Widget {
 +    gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast()
 +}
@@ -1304,7 +1424,7 @@ index fbe65e0..22222ac 100644
  ///
  /// Prefer this to `events.on` for widgets that come and go (cards,
 diff --git a/crates/yt-app/src/ui/playlist_page.rs b/crates/yt-app/src/ui/playlist_page.rs
-index 4a0be0c..fa9454f 100644
+index 4a0be0c..19ccc08 100644
 --- a/crates/yt-app/src/ui/playlist_page.rs
 +++ b/crates/yt-app/src/ui/playlist_page.rs
 @@ -303,15 +303,13 @@ fn reload(view: &Rc<View>) {
@@ -1312,9 +1432,10 @@ index 4a0be0c..fa9454f 100644
                  fill(&view, page);
              }
 -            // Watch later and Liked videos signed out.
-+            // Watch later and Liked videos are account-owned playlists.
-             Err(yt_core::Error::NotSignedIn) => {
+-            Err(yt_core::Error::NotSignedIn) => {
 -                let (icon, title, description) = super::signin::wording("playlist");
++            // Watch later and Liked videos are account-owned playlists.
++            Err(yt_core::Error::AccountUnavailable) => {
 +                let (icon, title, description) = super::local_mode::wording("playlist");
                  view.status.set_icon_name(Some(icon));
                  view.status.set_title(title);
@@ -1446,7 +1567,7 @@ index 15e5446..6b351ad 100644
      let group = adw::PreferencesGroup::builder().title("About").build();
      let version = adw::ActionRow::builder()
 diff --git a/crates/yt-app/src/ui/sidebar.rs b/crates/yt-app/src/ui/sidebar.rs
-index 8545c56..b6742f0 100644
+index 8545c56..4cf9315 100644
 --- a/crates/yt-app/src/ui/sidebar.rs
 +++ b/crates/yt-app/src/ui/sidebar.rs
 @@ -63,14 +63,6 @@ pub fn build(props: &Value) -> gtk::Widget {
@@ -1472,7 +1593,7 @@ index 8545c56..b6742f0 100644
 -    // box comes after "You".
 -    let signed_in = crate::social::signed_in();
 +    // Only local and public pages are available; account navigation is
-+    // omitted because this edition has no YouTube sign-in flow.
++    // omitted because this edition has no YouTube account controls.
      let nav: Vec<NavItem> = app()
          .ext
          .pages
@@ -1919,34 +2040,1128 @@ index 001ba1f..e2075c3 100644
      }
  }
  
+diff --git a/crates/yt-core/Cargo.toml b/crates/yt-core/Cargo.toml
+index f621a25..a9ea1a2 100644
+--- a/crates/yt-core/Cargo.toml
++++ b/crates/yt-core/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "yt-core"
+-description = "YouTube logic without any UI: sign-in, InnerTube, feeds, watch-time reporting and stream lookup"
++description = "Anonymous YouTube logic without any UI: InnerTube, feeds, watch-time reporting and stream lookup"
+ version.workspace = true
+ edition.workspace = true
+ rust-version.workspace = true
+@@ -12,7 +12,6 @@ base64.workspace = true
+ bytes.workspace = true
+ regex.workspace = true
+ directories.workspace = true
+-keyring.workspace = true
+ rand.workspace = true
+ reqwest.workspace = true
+ rquickjs.workspace = true
 diff --git a/crates/yt-core/src/auth.rs b/crates/yt-core/src/auth.rs
-index 2db01f9..fd5ca99 100644
+deleted file mode 100644
+index 2db01f9..0000000
 --- a/crates/yt-core/src/auth.rs
-+++ b/crates/yt-core/src/auth.rs
-@@ -286,6 +286,18 @@ impl Session {
++++ /dev/null
+@@ -1,669 +0,0 @@
+-//! Signing in the way the YouTube TV app does: the OAuth 2.0 device flow
+-//! with the TV app's OAuth client.
+-//!
+-//! The user enters a short code at google.com/device; the app then holds a
+-//! refresh token that lasts until it is revoked. YouTube only accepts these
+-//! tokens from TV clients, which is why [`crate::innertube`] calls the API
+-//! as the TV app.
+-
+-use std::path::PathBuf;
+-use std::sync::Arc;
+-
+-mod storage;
+-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+-
+-use serde::{Deserialize, Deserializer, Serialize};
+-use serde_json::{Value, json};
+-use tokio::sync::Mutex;
+-
+-use crate::error::{Error, OAuthError, Result};
+-
+-/// The YouTube TV app's OAuth client. These ship in the TV app itself.
+-pub const CLIENT_ID: &str =
+-    "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com";
+-pub const CLIENT_SECRET: &str = "SboVhoG9s0rNafixCSGGKXAT";
+-pub const SCOPE: &str = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube";
+-
+-const OAUTH_URL: &str = "https://www.youtube.com/o/oauth2";
+-const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
+-pub(crate) const TV_USER_AGENT: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
+-
+-/// A saved sign-in. The refresh token lasts until it is revoked; the access
+-/// token is replaced whenever it expires.
+-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+-pub struct Token {
+-    pub refresh_token: String,
+-    #[serde(default, skip_serializing_if = "String::is_empty")]
+-    pub access_token: String,
+-    /// Unix time in seconds. Files written by other tools may store a date
+-    /// string here instead; that reads as 0, so the token is refreshed.
+-    #[serde(default, alias = "expiry", deserialize_with = "lenient_unix_time")]
+-    pub expires_at: u64,
+-}
+-
+-impl std::fmt::Debug for Token {
+-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        f.debug_struct("Token")
+-            .field("expires_at", &self.expires_at)
+-            .finish_non_exhaustive()
+-    }
+-}
+-
+-impl Token {
+-    /// Whether the access token can still be used for at least a minute.
+-    pub fn is_fresh(&self) -> bool {
+-        !self.access_token.is_empty() && self.expires_at > unix_now() + 60
+-    }
+-}
+-
+-fn lenient_unix_time<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+-    Ok(Value::deserialize(d)?.as_u64().unwrap_or(0))
+-}
+-
+-fn unix_now() -> u64 {
+-    SystemTime::now()
+-        .duration_since(UNIX_EPOCH)
+-        .map_or(0, |d| d.as_secs())
+-}
+-
+-/// A pending sign-in: the user enters `user_code` at `verification_url`.
+-#[derive(Clone, Debug, Deserialize, Serialize)]
+-pub struct DeviceCode {
+-    pub device_code: String,
+-    pub user_code: String,
+-    pub verification_url: String,
+-    pub expires_in: u64,
+-    pub interval: u64,
+-}
+-
+-/// Google's OAuth endpoints, as used by the YouTube TV app.
+-#[derive(Clone)]
+-pub struct OAuth {
+-    http: reqwest::Client,
+-    base: String,
+-    revoke_url: String,
+-}
+-
+-#[yt_export::export("oauth")]
+-impl OAuth {
+-    #[export(skip = "makes the service")]
+-    pub fn new(http: reqwest::Client) -> Self {
+-        Self::with_endpoints(http, OAUTH_URL, REVOKE_URL)
+-    }
+-
+-    /// Uses other endpoints, for tests.
+-    #[export(skip = "makes the service")]
+-    pub fn with_endpoints(http: reqwest::Client, base: &str, revoke_url: &str) -> Self {
+-        Self {
+-            http,
+-            base: base.to_owned(),
+-            revoke_url: revoke_url.to_owned(),
+-        }
+-    }
+-
+-    /// Starts a sign-in.
+-    pub async fn request_device_code(&self) -> Result<DeviceCode> {
+-        let device_id: String = (0..32)
+-            .map(|_| format!("{:x}", rand::random::<u8>() & 15))
+-            .collect();
+-        let resp = self
+-            .post(
+-                "/device/code",
+-                json!({
+-                    "client_id": CLIENT_ID,
+-                    "scope": SCOPE,
+-                    "device_id": device_id,
+-                    "device_model": "ytlr::",
+-                }),
+-            )
+-            .await?;
+-        Ok(serde_json::from_value(resp)?)
+-    }
+-
+-    /// Polls until the user has approved the device code.
+-    pub async fn wait_for_approval(&self, code: &DeviceCode) -> Result<Token> {
+-        let mut interval = Duration::from_secs(code.interval);
+-        let deadline = tokio::time::Instant::now() + Duration::from_secs(code.expires_in);
+-        while tokio::time::Instant::now() < deadline {
+-            tokio::time::sleep(interval).await;
+-            let result = self
+-                .request_token(json!({
+-                    "code": code.device_code,
+-                    "grant_type": "http://oauth.net/grant_type/device/1.0",
+-                }))
+-                .await;
+-            match result {
+-                Ok(token) => return Ok(token),
+-                Err(Error::OAuth(e)) if e.code == "authorization_pending" => {}
+-                Err(Error::OAuth(e)) if e.code == "slow_down" => interval += Duration::from_secs(5),
+-                Err(Error::OAuth(e)) if e.code == "access_denied" => {
+-                    return Err(Error::SignInDeclined);
+-                }
+-                Err(Error::OAuth(e)) if e.code == "expired_token" => {
+-                    return Err(Error::SignInCodeExpired);
+-                }
+-                Err(e) => return Err(e),
+-            }
+-        }
+-        Err(Error::SignInCodeExpired)
+-    }
+-
+-    /// Gets a new access token for a refresh token.
+-    pub async fn refresh(&self, refresh_token: &str) -> Result<Token> {
+-        let result = self
+-            .request_token(json!({ "refresh_token": refresh_token, "grant_type": "refresh_token" }))
+-            .await;
+-        match result {
+-            Ok(token) => Ok(Token {
+-                refresh_token: refresh_token.to_owned(),
+-                ..token
+-            }),
+-            Err(Error::OAuth(e)) if e.code == "invalid_grant" => Err(Error::SignInExpired),
+-            Err(e) => Err(e),
+-        }
+-    }
+-
+-    /// Revokes a refresh token and every access token issued for it.
+-    pub async fn revoke(&self, refresh_token: &str) -> Result<()> {
+-        let resp = self
+-            .http
+-            .post(&self.revoke_url)
+-            .form(&[("token", refresh_token)])
+-            .send()
+-            .await?;
+-        if !resp.status().is_success() {
+-            return Err(Error::Api {
+-                endpoint: "revoke".into(),
+-                status: resp.status().as_u16(),
+-                message: None,
+-            });
+-        }
+-        Ok(())
+-    }
+-
+-    async fn request_token(&self, mut params: Value) -> Result<Token> {
+-        params["client_id"] = CLIENT_ID.into();
+-        params["client_secret"] = CLIENT_SECRET.into();
+-        #[derive(Deserialize)]
+-        struct Resp {
+-            access_token: String,
+-            #[serde(default)]
+-            refresh_token: String,
+-            #[serde(default)]
+-            expires_in: u64,
+-        }
+-        let resp: Resp = serde_json::from_value(self.post("/token", params).await?)?;
+-        Ok(Token {
+-            refresh_token: resp.refresh_token,
+-            access_token: resp.access_token,
+-            expires_at: unix_now() + resp.expires_in,
+-        })
+-    }
+-
+-    async fn post(&self, path: &str, body: Value) -> Result<Value> {
+-        let resp = self
+-            .http
+-            .post(format!("{}{path}", self.base))
+-            .header(reqwest::header::USER_AGENT, TV_USER_AGENT)
+-            .json(&body)
+-            .send()
+-            .await?;
+-        let status = resp.status();
+-        let body: Value = resp.json().await.unwrap_or(Value::Null);
+-        // YouTube's endpoint reports errors such as authorization_pending
+-        // with status 200, so look for an error in every response.
+-        if body.get("error").is_some_and(Value::is_string) {
+-            return Err(Error::OAuth(serde_json::from_value::<OAuthError>(body)?));
+-        }
+-        if !status.is_success() {
+-            return Err(Error::Api {
+-                endpoint: path.into(),
+-                status: status.as_u16(),
+-                message: None,
+-            });
+-        }
+-        Ok(body)
+-    }
+-}
+-
+-/// The signed-in account. Persistent refresh credentials live in the OS
+-/// keyring; access tokens stay in memory. All keyring I/O uses blocking workers.
+-pub struct Session {
+-    oauth: OAuth,
+-    legacy_path: PathBuf,
+-    store: Arc<dyn storage::Store>,
+-    state: Mutex<SessionState>,
+-}
+-
+-#[derive(Default)]
+-struct SessionState {
+-    loaded: bool,
+-    token: Option<Token>,
+-}
+-
+-impl Session {
+-    async fn storage<T: Send + 'static>(
+-        &self,
+-        work: impl FnOnce(&dyn storage::Store, &std::path::Path) -> Result<T> + Send + 'static,
+-    ) -> Result<T> {
+-        let store = self.store.clone();
+-        let path = self.legacy_path.clone();
+-        tokio::task::spawn_blocking(move || work(store.as_ref(), &path))
+-            .await
+-            .map_err(|_| Error::Keyring("The system keyring operation failed. Try again."))?
+-    }
+-
+-    async fn restore(&self, state: &mut SessionState) -> Result<()> {
+-        if !state.loaded {
+-            state.token = self.storage(storage::restore).await?;
+-            state.loaded = true;
+-        }
+-        Ok(())
+-    }
+-
+-    #[cfg(test)]
+-    pub(crate) fn signed_out(oauth: OAuth) -> Self {
+-        let mut session = Self::load(oauth, PathBuf::new());
+-        session.state = Mutex::new(SessionState {
+-            loaded: true,
+-            token: None,
+-        });
+-        session
+-    }
+-}
+-
+-#[yt_export::export("session")]
+-impl Session {
+-    /// Opens the profile's account. The first async call restores the keyring
+-    /// and migrates an old token file, without blocking the GTK thread.
+-    #[export(skip = "makes the service")]
+-    pub fn load(oauth: OAuth, path: PathBuf) -> Self {
+-        Self {
+-            oauth,
+-            store: Arc::new(storage::Keyring::new(&path)),
+-            legacy_path: path,
+-            state: Mutex::new(SessionState::default()),
+-        }
+-    }
+-
+-    #[export(skip = "a reference into the service (OAuth is exported itself)")]
+-    pub fn oauth(&self) -> &OAuth {
+-        &self.oauth
+-    }
+-
+-    pub async fn is_signed_in(&self) -> Result<bool> {
+-        let mut state = self.state.lock().await;
+-        self.restore(&mut state).await?;
+-        Ok(state.token.is_some())
+-    }
+-
+-    /// Returns an access token, refreshing it first if it has expired.
+-    pub async fn access_token(&self) -> Result<String> {
+-        let mut state = self.state.lock().await;
+-        self.restore(&mut state).await?;
+-        let token = state.token.as_mut().ok_or(Error::NotSignedIn)?;
+-        if !token.is_fresh() {
+-            *token = self.oauth.refresh(&token.refresh_token).await?;
+-        }
+-        Ok(token.access_token.clone())
+-    }
+-
+-    /// Refresh once when concurrent requests reject the same access token.
+-    pub async fn refresh_rejected(&self, rejected: &str) -> Result<String> {
+-        let mut state = self.state.lock().await;
+-        self.restore(&mut state).await?;
+-        let token = state.token.as_mut().ok_or(Error::NotSignedIn)?;
+-        if token.access_token == rejected {
+-            *token = self.oauth.refresh(&token.refresh_token).await?;
+-        }
+-        Ok(token.access_token.clone())
+-    }
+-
+-    /// Sign-in succeeds only after the refresh credential is saved and verified.
+-    pub async fn sign_in(&self, token: Token) -> Result<()> {
+-        let mut state = self.state.lock().await;
+-        let saved = token.clone();
+-        self.storage(move |store, path| storage::save(store, path, &saved))
+-            .await?;
+-        state.token = Some(token);
+-        state.loaded = true;
+-        Ok(())
+-    }
+-
+-    /// Delete local credentials even when Google is unreachable. Remote
+-    /// revocation is best effort; a keyring failure remains a retryable error.
+-    pub async fn sign_out(&self) -> Result<()> {
+-        let mut state = self.state.lock().await;
+-        // Removing credentials must remain possible even if their contents
+-        // are corrupt. Read only to obtain a token for remote revocation.
+-        let _ = self.restore(&mut state).await;
+-        self.storage(|store, path| {
+-            storage::remove_legacy(path)?;
+-            store.delete()
+-        })
+-        .await?;
+-        let token = state.token.take();
+-        state.loaded = true;
+-        drop(state);
+-        if let Some(token) = token
+-            && self.oauth.revoke(&token.refresh_token).await.is_err()
+-        {
+-            tracing::warn!("Signed out locally; Google session revocation could not be completed");
+-        }
+-        Ok(())
+-    }
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+-    use storage::Store;
+-
+-    #[derive(Default)]
+-    struct MemoryStore {
+-        value: std::sync::Mutex<Option<String>>,
+-        fail_read: AtomicBool,
+-        fail_write: AtomicBool,
+-        fail_delete: AtomicBool,
+-        lose_write: AtomicBool,
+-        writes: AtomicUsize,
+-    }
+-
+-    impl Store for MemoryStore {
+-        fn read(&self) -> Result<Option<String>> {
+-            if self.fail_read.load(Ordering::SeqCst) {
+-                return Err(Error::Keyring("locked"));
+-            }
+-            Ok(self.value.lock().unwrap().clone())
+-        }
+-        fn write(&self, value: &str) -> Result<()> {
+-            if self.fail_write.load(Ordering::SeqCst) {
+-                return Err(Error::Keyring("locked"));
+-            }
+-            self.writes.fetch_add(1, Ordering::SeqCst);
+-            if !self.lose_write.load(Ordering::SeqCst) {
+-                *self.value.lock().unwrap() = Some(value.to_owned());
+-            }
+-            Ok(())
+-        }
+-        fn delete(&self) -> Result<()> {
+-            if self.fail_delete.load(Ordering::SeqCst) {
+-                return Err(Error::Keyring("locked"));
+-            }
+-            self.value.lock().unwrap().take();
+-            Ok(())
+-        }
+-    }
+-
+-    struct Profile(PathBuf);
+-    impl Profile {
+-        fn new() -> Self {
+-            let path = std::env::temp_dir().join(format!(
+-                "yt-rs-auth-{}-{}",
+-                std::process::id(),
+-                rand::random::<u64>()
+-            ));
+-            std::fs::create_dir(&path).unwrap();
+-            Self(path)
+-        }
+-        fn path(&self) -> PathBuf {
+-            self.0.join("token.json")
+-        }
+-        fn legacy(&self) {
+-            std::fs::write(self.path(), serde_json::to_vec(&token()).unwrap()).unwrap();
+-            std::fs::write(
+-                self.path().with_extension("json.tmp"),
+-                "old temporary token",
+-            )
+-            .unwrap();
+-        }
+-    }
+-    impl Drop for Profile {
+-        fn drop(&mut self) {
+-            let _ = std::fs::remove_dir_all(&self.0);
+-        }
+-    }
+-    fn token() -> Token {
+-        Token {
+-            refresh_token: "fixture-refresh".into(),
+-            access_token: "fixture-access".into(),
+-            expires_at: unix_now() + 3600,
+-        }
+-    }
+-    fn session(profile: &Profile, store: Arc<MemoryStore>) -> Session {
+-        let mut session = Session::load(
+-            OAuth::with_endpoints(
+-                reqwest::Client::new(),
+-                "http://127.0.0.1:0",
+-                "http://127.0.0.1:0/revoke",
+-            ),
+-            profile.path(),
+-        );
+-        session.store = store;
+-        session
+-    }
+-
+-    #[tokio::test]
+-    async fn migration_verifies_keyring_and_removes_both_plaintext_files() {
+-        let profile = Profile::new();
+-        profile.legacy();
+-        let store = Arc::new(MemoryStore::default());
+-        let session = session(&profile, store.clone());
+-        let (first, second) = tokio::join!(session.is_signed_in(), session.is_signed_in());
+-        assert!(first.unwrap() && second.unwrap());
+-        assert_eq!(store.writes.load(Ordering::SeqCst), 1);
+-        let saved: Value = serde_json::from_str(&store.read().unwrap().unwrap()).unwrap();
+-        assert_eq!(saved, json!({"refresh_token": "fixture-refresh"}));
+-        assert!(!profile.path().exists());
+-        assert!(!profile.path().with_extension("json.tmp").exists());
+-    }
+-
+-    #[tokio::test]
+-    async fn migration_never_removes_the_only_copy_after_a_failed_save() {
+-        for lose_write in [false, true] {
+-            let profile = Profile::new();
+-            profile.legacy();
+-            let store = Arc::new(MemoryStore::default());
+-            store.fail_write.store(!lose_write, Ordering::SeqCst);
+-            store.lose_write.store(lose_write, Ordering::SeqCst);
+-            let session = session(&profile, store);
+-            assert!(session.is_signed_in().await.is_err());
+-            assert!(profile.path().exists());
+-            assert!(profile.path().with_extension("json.tmp").exists());
+-            assert!(session.state.lock().await.token.is_none());
+-        }
+-    }
+-
+-    #[tokio::test]
+-    async fn locked_keyring_does_not_fall_back_to_plaintext_and_can_retry() {
+-        let profile = Profile::new();
+-        profile.legacy();
+-        let store = Arc::new(MemoryStore::default());
+-        store.fail_read.store(true, Ordering::SeqCst);
+-        let session = session(&profile, store.clone());
+-        assert!(matches!(
+-            session.access_token().await,
+-            Err(Error::Keyring(_))
+-        ));
+-        assert_eq!(store.writes.load(Ordering::SeqCst), 0);
+-        store.fail_read.store(false, Ordering::SeqCst);
+-        assert!(session.is_signed_in().await.unwrap());
+-        assert!(!profile.path().exists());
+-    }
+-
+-    #[tokio::test]
+-    async fn keyring_account_takes_precedence_over_stale_plaintext() {
+-        let profile = Profile::new();
+-        profile.legacy();
+-        let store = Arc::new(MemoryStore::default());
+-        store.write(r#"{"refresh_token":"new-account"}"#).unwrap();
+-        let session = session(&profile, store);
+-        assert!(session.is_signed_in().await.unwrap());
+-        let state = session.state.lock().await;
+-        let token = state.token.as_ref().unwrap();
+-        assert_eq!(token.refresh_token, "new-account");
+-        assert!(token.access_token.is_empty());
+-        assert!(!profile.path().exists());
+-    }
+-
+-    #[tokio::test]
+-    async fn failed_sign_in_save_never_creates_a_plaintext_fallback() {
+-        let profile = Profile::new();
+-        let store = Arc::new(MemoryStore::default());
+-        store.fail_write.store(true, Ordering::SeqCst);
+-        let session = session(&profile, store);
+-        assert!(session.sign_in(token()).await.is_err());
+-        assert!(!session.is_signed_in().await.unwrap());
+-        assert!(!profile.path().exists());
+-    }
+-
+-    #[tokio::test]
+-    async fn signing_out_offline_clears_keyring_memory_and_legacy_files() {
+-        let profile = Profile::new();
+-        let store = Arc::new(MemoryStore::default());
+-        let session = session(&profile, store.clone());
+-        session.sign_in(token()).await.unwrap();
+-        profile.legacy();
+-        session.sign_out().await.unwrap();
+-        assert!(!session.is_signed_in().await.unwrap());
+-        assert!(store.read().unwrap().is_none());
+-        assert!(!profile.path().exists());
+-        assert!(!profile.path().with_extension("json.tmp").exists());
+-    }
+-
+-    #[tokio::test]
+-    async fn failed_keyring_removal_keeps_sign_out_retryable() {
+-        let profile = Profile::new();
+-        let store = Arc::new(MemoryStore::default());
+-        let session = session(&profile, store.clone());
+-        session.sign_in(token()).await.unwrap();
+-        store.fail_delete.store(true, Ordering::SeqCst);
+-        assert!(session.sign_out().await.is_err());
+-        assert!(session.is_signed_in().await.unwrap());
+-        store.fail_delete.store(false, Ordering::SeqCst);
+-        session.sign_out().await.unwrap();
+-        assert!(!session.is_signed_in().await.unwrap());
+-    }
+-
+-    #[tokio::test]
+-    async fn corrupt_keyring_is_an_error_and_can_be_cleared() {
+-        let profile = Profile::new();
+-        let store = Arc::new(MemoryStore::default());
+-        store.write("invalid-fixture-secret").unwrap();
+-        let session = session(&profile, store.clone());
+-        let error = session.is_signed_in().await.unwrap_err().to_string();
+-        assert!(!error.contains("invalid-fixture-secret"));
+-        session.sign_out().await.unwrap();
+-        assert!(store.read().unwrap().is_none());
+-    }
+-
+-    #[tokio::test]
+-    async fn restart_renews_access_in_memory_without_writing_an_access_token() {
+-        use std::io::{Read, Write};
+-        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+-        let address = server.local_addr().unwrap();
+-        let reply = std::thread::spawn(move || {
+-            let (mut stream, _) = server.accept().unwrap();
+-            stream
+-                .set_read_timeout(Some(Duration::from_secs(5)))
+-                .unwrap();
+-            let mut request = Vec::new();
+-            let mut buf = [0; 1024];
+-            loop {
+-                let n = stream.read(&mut buf).unwrap();
+-                assert!(n > 0);
+-                request.extend_from_slice(&buf[..n]);
+-                let text = String::from_utf8_lossy(&request);
+-                if let Some((headers, body)) = text.split_once("\r\n\r\n") {
+-                    let length: usize = headers
+-                        .lines()
+-                        .find_map(|l| {
+-                            l.to_lowercase()
+-                                .strip_prefix("content-length: ")
+-                                .map(str::to_owned)
+-                        })
+-                        .unwrap()
+-                        .parse()
+-                        .unwrap();
+-                    if body.len() >= length {
+-                        break;
+-                    }
+-                }
+-            }
+-            assert!(String::from_utf8_lossy(&request).starts_with("POST /token "));
+-            let body = r#"{"access_token":"renewed-fixture-access","expires_in":3600}"#;
+-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+-        });
+-        let profile = Profile::new();
+-        let store = Arc::new(MemoryStore::default());
+-        session(&profile, store.clone())
+-            .sign_in(token())
+-            .await
+-            .unwrap();
+-        let mut restarted = session(&profile, store.clone());
+-        restarted.oauth = OAuth::with_endpoints(
+-            reqwest::Client::new(),
+-            &format!("http://{address}"),
+-            "http://127.0.0.1:0/revoke",
+-        );
+-        assert_eq!(
+-            restarted.access_token().await.unwrap(),
+-            "renewed-fixture-access"
+-        );
+-        assert_eq!(
+-            restarted.access_token().await.unwrap(),
+-            "renewed-fixture-access"
+-        );
+-        reply.join().unwrap();
+-        assert_eq!(store.writes.load(Ordering::SeqCst), 1);
+-        assert!(!store.read().unwrap().unwrap().contains("access"));
+-        assert!(!profile.path().exists());
+-    }
+-
+-    #[tokio::test]
+-    #[ignore = "requires an unlocked system keyring; uses only disposable dummy credentials"]
+-    async fn system_keyring_round_trip_isolated_by_profile() {
+-        let first = Profile::new();
+-        let second = Profile::new();
+-        let make = |p: &Profile| {
+-            Session::load(
+-                OAuth::with_endpoints(
+-                    reqwest::Client::new(),
+-                    "http://127.0.0.1:0",
+-                    "http://127.0.0.1:0/revoke",
+-                ),
+-                p.path(),
+-            )
+-        };
+-        let signed_in = make(&first);
+-        signed_in.sign_in(token()).await.unwrap();
+-        assert!(make(&first).is_signed_in().await.unwrap());
+-        assert!(!make(&second).is_signed_in().await.unwrap());
+-        signed_in.sign_out().await.unwrap();
+-        assert!(!make(&first).is_signed_in().await.unwrap());
+-        assert!(!first.path().exists());
+-    }
+-
+-    #[test]
+-    fn reads_tokens_written_by_the_go_cli() {
+-        let token: Token = serde_json::from_str(
+-            r#"{"refresh_token":"r","access_token":"a","expiry":"2026-10-11T16:42:46.37+02:00"}"#,
+-        )
+-        .unwrap();
+-        assert_eq!(token.refresh_token, "r");
+-        assert!(!token.is_fresh(), "a date string must read as expired");
+-    }
+-
+-    #[test]
+-    fn freshness() {
+-        let mut token = Token {
+-            refresh_token: "r".into(),
+-            access_token: "a".into(),
+-            expires_at: unix_now() + 3600,
+-        };
+-        assert!(token.is_fresh());
+-        token.expires_at = unix_now() + 30;
+-        assert!(!token.is_fresh());
+-    }
+-}
+diff --git a/crates/yt-core/src/auth/storage.rs b/crates/yt-core/src/auth/storage.rs
+deleted file mode 100644
+index 89d2984..0000000
+--- a/crates/yt-core/src/auth/storage.rs
++++ /dev/null
+@@ -1,122 +0,0 @@
+-//! Persistent TV refresh credentials. No access tokens or plaintext fallback.
+-use std::path::{Path, PathBuf};
+-
+-use super::Token;
+-use crate::error::{Error, Result};
+-
+-pub(super) trait Store: Send + Sync {
+-    fn read(&self) -> Result<Option<String>>;
+-    fn write(&self, value: &str) -> Result<()>;
+-    fn delete(&self) -> Result<()>;
+-}
+-
+-pub(super) struct Keyring {
+-    profile: PathBuf,
+-}
+-
+-impl Keyring {
+-    pub(super) fn new(legacy_path: &Path) -> Self {
+-        Self {
+-            profile: legacy_path.parent().unwrap_or(Path::new(".")).to_owned(),
+-        }
+-    }
+-
+-    fn entry(&self) -> Result<keyring::Entry> {
+-        let profile = self
+-            .profile
+-            .canonicalize()
+-            .or_else(|_| std::path::absolute(&self.profile))?;
+-        keyring::Entry::new("dev.ytrs.YouTubeTV", &profile.to_string_lossy()).map_err(|_| {
+-            Error::Keyring("Couldn't open the system keyring. Unlock it and try again.")
+-        })
+-    }
+-}
+-
+-impl Store for Keyring {
+-    fn read(&self) -> Result<Option<String>> {
+-        match self.entry().�ן�w�.get_password() {
+-            Ok(value) => Ok(Some(value)),
+-            Err(keyring::Error::NoEntry) => Ok(None),
+-            Err(_) => Err(Error::Keyring(
+-                "Couldn't read the saved sign-in. Unlock the system keyring and try again.",
+-            )),
+-        }
+-    }
+-
+-    fn write(&self, value: &str) -> Result<()> {
+-        self.entry()?.set_password(value).map_err(|_| {
+-            Error::Keyring(
+-                "Couldn't save the sign-in in the system keyring. Unlock it and try again.",
+-            )
+-        })
+-    }
+-
+-    fn delete(&self) -> Result<()> {
+-        match self.entry()?.delete_credential() {
+-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+-            Err(_) => Err(Error::Keyring(
+-                "Couldn't remove the sign-in from the system keyring. Unlock it and try again.",
+-            )),
+-        }
+-    }
+-}
+-
+-fn decode(value: &str) -> Result<Token> {
+-    let token: Token = serde_json::from_str(value)
+-        .map_err(|_| Error::Keyring("The saved sign-in is invalid. Sign in again."))?;
+-    if token.refresh_token.is_empty() {
+-        return Err(Error::Keyring(
+-            "The saved sign-in is invalid. Sign in again.",
+-        ));
+-    }
+-    Ok(token)
+-}
+-
+-/// Verify the keyring before deleting either legacy file. Access tokens are
+-/// deliberately excluded: they are renewed in memory after each restart.
+-pub(super) fn save(store: &dyn Store, path: &Path, token: &Token) -> Result<()> {
+-    if token.refresh_token.is_empty() {
+-        return Err(Error::NotSignedIn);
+-    }
+-    let value = serde_json::json!({ "refresh_token": token.refresh_token }).to_string();
+-    store.write(&value).�ן�w�;
+-    if store.read()?.as_deref() != Some(&value) {
+-        return Err(Error::Keyring(
+-            "Couldn't verify the saved sign-in. The previous token file has been kept.",
+-        ));
+-    }
+-    remove_legacy(path)
+-}
+-
+-pub(super) fn restore(store: &dyn Store, path: &Path) -> Result<Option<Token>> {
+-    if let Some(value) = store.read()? {
+-        let mut token = decode(&value)?;
+-        // The keyring wins over an old file left behind by an earlier build.
+-        remove_legacy(path)?;
+-        token.access_token.clear();
+-        token.expires_at = 0;
+-        return Ok(Some(token));
+-    }
+-    let value = match std::fs::read_to_string(path) {
+-        Ok(value) => value,
+-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+-            remove_legacy(path).�ן�w�;
+-            return Ok(None);
+-        }
+-        Err(e) => return Err(e.into()),
+-    };
+-    let token = decode(&value)?;
+-    save(store, path, &token)?;
+-    Ok(Some(token))
+-}
+-
+-pub(super) fn remove_legacy(path: &Path) -> Result<()> {
+-    for path in [path.to_owned(), path.with_extension("json.tmp")] {
+-        match std::fs::remove_file(path) {
+-            Ok(()) => {}
+-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+-            Err(e) => return Err(e.into()),
+-        }
+-    }
+-    Ok(())
+-}
+diff --git a/crates/yt-core/src/error.rs b/crates/yt-core/src/error.rs
+index 4a8bfb6..dd94b73 100644
+--- a/crates/yt-core/src/error.rs
++++ b/crates/yt-core/src/error.rs
+@@ -1,23 +1,9 @@
+-use std::fmt;
+-
+ /// Errors from talking to YouTube. Messages are written to be shown to the
+ /// user as they are.
+ #[derive(Debug, thiserror::Error)]
+ pub enum Error {
+-    #[error("not signed in")]
+-    NotSignedIn,
+-    #[error("the sign-in has expired or was revoked; sign in again")]
+-    SignInExpired,
+-    #[error("the sign-in was declined")]
+-    SignInDeclined,
+-    #[error("the sign-in code expired before it was approved")]
+-    SignInCodeExpired,
+-    #[error("{0}")]
+-    Keyring(&'static str),
+-    #[error("YouTube rejected the access token")]
+-    Unauthorized,
+-    #[error("{0}")]
+-    OAuth(OAuthError),
++    #[error("this action needs a YouTube account and is unavailable in the local-only edition")]
++    AccountUnavailable,
+     #[error("{endpoint}: HTTP {status}{}", message.as_deref().map(|m| format!(": {m}")).unwrap_or_default())]
+     Api {
+         endpoint: String,
+@@ -67,23 +53,3 @@ impl yt_export::HookError for Error {
+         Error::Plugin(message)
+     }
+ }
+-
+-/// An error reported by Google's OAuth endpoints, such as
+-/// `authorization_pending` or `invalid_grant`.
+-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+-pub struct OAuthError {
+-    #[serde(rename = "error")]
+-    pub code: String,
+-    #[serde(rename = "error_description", default)]
+-    pub description: Option<String>,
+-}
+-
+-impl fmt::Display for OAuthError {
+-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        write!(f, "sign-in failed: {}", self.code).�ן�w�;
+-        if let Some(d) = &self.description {
+-            write!(f, ": {d}").�ן�w�;
+-        }
+-        Ok(())
+-    }
+-}
+diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
+index 87763c8..47ec0c8 100644
+--- a/crates/yt-core/src/innertube.rs
++++ b/crates/yt-core/src/innertube.rs
+@@ -1,9 +1,7 @@
+-//! YouTube's internal API (InnerTube), called as the YouTube TV app
+-//! (`TVHTML5`), since that's the client the sign-in tokens belong to. Search
+-//! also asks the web client, anonymously, for what the TV client leaves out
+-//! (see [`crate::search`]).
++//! YouTube's internal API (InnerTube), called anonymously as the YouTube TV
++//! or web client. Search also asks the web client for what the TV client
++//! leaves out (see crate::search).
+ 
+-use std::sync::Arc;
+ use std::time::{Duration, SystemTime, UNIX_EPOCH};
+ 
+ use serde::{Deserialize, Serialize};
+@@ -11,7 +9,7 @@ use serde_json::{Value, json};
+ use tokio::sync::Mutex;
+ 
+ use crate::account::{self, Account};
+-use crate::auth::{Session, TV_USER_AGENT};
++const TV_USER_AGENT: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
+ use crate::channel::{self, ChannelPage, ChannelRef, Subscription};
+ use crate::comments::{self, Comment, CommentThread, CommentsPage};
+ use crate::error::{Error, Result};
+@@ -94,13 +92,10 @@ const PLAYER_SCRIPT_MAX_AGE: Duration = Duration::from_secs(12 * 3600);
+ pub struct InnerTube {
+     http: reqwest::Client,
+     base: String,
+-    session: Arc<Session>,
+     player_script: Mutex<Option<PlayerScript>>,
+-    /// Requests that would change the account are answered here, not sent.
+-    dry_run: std::sync::atomic::AtomicBool,
+ }
+ 
+-/// The endpoints that change the account (for [`InnerTube::set_dry_run`]).
++/// The endpoints that would mutate a YouTube account.
+ const WRITES: &[&str] = &[
+     "browse/edit_playlist",
+     "comment/create_comment",
+@@ -116,8 +111,8 @@ const WRITES: &[&str] = &[
+     "subscription/unsubscribe",
+ ];
+ 
+-/// Endpoints and feeds only an account has: signed out, asking for them
+-/// fails with [`Error::NotSignedIn`] (the rest is asked for anonymously).
++/// Account-owned endpoints and writes are refused locally; this client
++/// never attaches credentials or sends account mutations.
+ const ACCOUNT_ENDPOINTS: &[&str] = &["account/accounts_list", "playlist/get_add_to_playlist"];
+ const ACCOUNT_FEEDS: &[&str] = &[
+     "FEsubscriptions",
+@@ -166,8 +161,8 @@ fn unix_now() -> u64 {
+ #[yt_export::export("youtube")]
+ impl InnerTube {
+     #[export(skip = "makes the service")]
+-    pub fn new(http: reqwest::Client, session: Arc<Session>) -> Self {
+-        Self::with_base(http, session, BASE_URL)
++    pub fn new(http: reqwest::Client) -> Self {
++        Self::with_base(http, BASE_URL)
+     }
+ 
+     /// The HTTP client it sends requests with.
+@@ -178,72 +173,39 @@ impl InnerTube {
+ 
+     /// Uses another host, for tests.
+     #[export(skip = "makes the service")]
+-    pub fn with_base(http: reqwest::Client, session: Arc<Session>, base: &str) -> Self {
++    pub fn with_base(http: reqwest::Client, base: &str) -> Self {
+         let player_script = std::fs::read(player_script_file())
+             .ok()
+             .and_then(|b| serde_json::from_slice(&b).ok());
+         Self {
+             http,
+             base: base.to_owned(),
+-            session,
+             player_script: Mutex::new(player_script),
+-            dry_run: Default::default(),
          }
      }
  
-+    /// Creates a session that is permanently anonymous and never consults
-+    /// the operating-system keyring or a legacy token file.
-+    #[export(skip = "creates an anonymous local-only session")]
-+    pub fn anonymous(oauth: OAuth) -> Self {
-+        let mut session = Self::load(oauth, PathBuf::new());
-+        session.state = Mutex::new(SessionState {
-+            loaded: true,
-+            token: None,
+-    #[export(skip = "a reference into the service")]
+-    pub fn session(&self) -> &Arc<Session> {
+-        &self.session
+-    }
+-
+-    /// Calls an endpoint such as `browse` or `player` as the signed-in user.
+-    /// The client context is added to `body`. If YouTube rejects the access
+-    /// token before it was due to expire, it is replaced and the call retried
+-    /// once.
++    /// Calls an endpoint without credentials. Account-owned endpoints and
++    /// mutations return a local-only error before any request is sent.
+     pub async fn call(&self, endpoint: &str, body: Value) -> Result<Value> {
+         self.call_as(TV, endpoint, body).await
+     }
+ 
+-    /// Like [`InnerTube::call`], as a specific version of the TV app.
++    /// Like InnerTube::call, as a specific public TV client.
+     pub async fn call_as(&self, client: TvClient, endpoint: &str, body: Value) -> Result<Value> {
+-        if self.dry_run.load(std::sync::atomic::Ordering::Relaxed) && WRITES.contains(&endpoint) {
+-            return dry_run_answer(endpoint, &body);
++        if needs_account(endpoint, &body) {
++            return Err(Error::AccountUnavailable);
+         }
+-        let token = match self.session.access_token().await {
+-            Ok(token) => Some(token),
+-            // Signed out, as the TV app asks before anyone signs in; what
+-            // only an account has fails at once.
+-            Err(Error::NotSignedIn) if !needs_account(endpoint, &body) => None,
+-            Err(e) => return Err(e),
+-        };
+         let body = with_tv_context(client, body);
+-        match (
+-            self.send(client, endpoint, &body, token.as_deref()).await,
+-            token,
+-        ) {
+-            (Err(Error::Unauthorized), Some(token)) => {
+-                let token = self.session.refresh_rejected(&token).await?;
+-                self.send(client, endpoint, &body, Some(&token)).await
+-            }
+-            (result, _) => result,
+-        }
++        self.send(client, endpoint, &body).await
+     }
+ 
+-    async fn send(
+-        &self,
+-        client: TvClient,
+-        endpoint: &str,
+-        body: &Value,
+-        token: Option<&str>,
+-    ) -> Result<Value> {
+-        let mut request = self.http.post(format!(
+-            "{}/youtubei/v1/{endpoint}?prettyPrint=false",
+-            self.base
+-        ));
+-        if let Some(token) = token {
+-            request = request.bearer_auth(token);
+-        }
+-        let resp = request
++    async fn send(&self, client: TvClient, endpoint: &str, body: &Value) -> Result<Value> {
++        let resp = self
++            .http
++            .post(format!(
++                "{}/youtubei/v1/{endpoint}?prettyPrint=false",
++                self.base
++            ))
+             .header(reqwest::header::USER_AGENT, client.user_agent)
+             .header(reqwest::header::ORIGIN, "https://www.youtube.com")
+             .header(reqwest::header::REFERER, "https://www.youtube.com/tv")
+@@ -255,7 +217,7 @@ impl InnerTube {
+         read_json(resp, endpoint).await
+     }
+ 
+-    /// Calls an endpoint as the web client, without signing in.
++    /// Calls an endpoint as the public web client, without credentials.
+     pub async fn call_web(&self, endpoint: &str, mut body: Value) -> Result<Value> {
+         if !body.is_object() {
+             body = json!({});
+@@ -295,19 +257,11 @@ impl InnerTube {
+                 None => json!({ "query": query }),
+             },
+         };
+-        // Signed out, the web client's results are all there is.
+-        let tv = async {
+-            match self.session.is_signed_in().await {
+-                Ok(true) => Some(self.call("search", body.clone()).await),
+-                Ok(false) => None,
+-                Err(e) => Some(Err(e)),
+-            }
+-        };
+-        let (tv, web) = tokio::join!(tv, self.call_web("search", body.clone()));
+-        merge_search(tv, Some(web))
++        let web = self.call_web("search", body.clone()).await;
++        merge_search(None, Some(web))
+     }
+ 
+-    /// The next page of a search.
++    /// The next page of an anonymous web search.
+     pub async fn search_more(&self, next: &SearchContinuation) -> Result<SearchPage> {
+         let tv = async {
+             match &next.tv {
+@@ -361,7 +315,11 @@ impl InnerTube {
+ async fn read_json(resp: reqwest::Response, endpoint: &str) -> Result<Value> {
+     let status = resp.status();
+     if status == reqwest::StatusCode::UNAUTHORIZED {
+-        return Err(Error::Unauthorized);
++        return Err(Error::Api {
++            endpoint: endpoint.to_owned(),
++            status: status.as_u16(),
++            message: None,
 +        });
-+        session
-+    }
-+
-     #[export(skip = "a reference into the service (OAuth is exported itself)")]
-     pub fn oauth(&self) -> &OAuth {
-         &self.oauth
-diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
-index 87763c8..733146c 100644
---- a/crates/yt-core/src/innertube.rs
-+++ b/crates/yt-core/src/innertube.rs
-@@ -766,22 +766,55 @@ impl InnerTube {
+     }
+     let bytes = resp.bytes().await?;
+     if !status.is_success() {
+@@ -377,22 +335,6 @@ async fn read_json(resp: reqwest::Response, endpoint: &str) -> Result<Value> {
+     Ok(serde_json::from_slice(&bytes)?)
+ }
+ 
+-/// What a write answers in a dry run: success, and for a new playlist an ID
+-/// that is clearly not one. Comments can't be faked convincingly, so they
+-/// fail.
+-fn dry_run_answer(endpoint: &str, body: &Value) -> Result<Value> {
+-    tracing::info!(target: "dry_run", "not sent: {endpoint} {body}");
+-    match endpoint {
+-        "playlist/create" => Ok(json!({ "playlistId": "PLdry-run" })),
+-        e if e.starts_with("comment/create") => Err(Error::Api {
+-            endpoint: endpoint.into(),
+-            status: 0,
+-            message: Some("not posted: dry run".into()),
+-        }),
+-        _ => Ok(json!({ "status": "STATUS_SUCCEEDED" })),
+-    }
+-}
+-
+ /// Puts one page of results together from the two clients' replies (`None`
+ /// for a client that wasn't asked); an error only if nothing came back.
+ fn merge_search(tv: Option<Result<Value>>, web: Option<Result<Value>>) -> Result<SearchPage> {
+@@ -419,14 +361,6 @@ fn merge_search(tv: Option<Result<Value>>, web: Option<Result<Value>>) -> Result
+ 
+ #[yt_export::export("youtube")]
+ impl InnerTube {
+-    /// With `on`, requests that would change the account (rating,
+-    /// subscribing, playlists, comments, feedback) aren't sent: they
+-    /// succeed as far as the caller can tell, and are logged. For trying
+-    /// things, and for tests.
+-    pub fn set_dry_run(&self, on: bool) {
+-        self.dry_run.store(on, std::sync::atomic::Ordering::Relaxed);
+-    }
+-
+     /// Loads a feed page by browse ID, e.g. [`HOME`].
+     pub async fn browse(&self, browse_id: &str) -> Result<FeedPage> {
+         Ok(feed::parse(
+@@ -756,8 +690,8 @@ impl InnerTube {
+     }
+ 
+     /// The player response for a video's streams, and the player script
+-    /// that solves their challenges. Signed out, it asks anonymously, which
+-    /// YouTube answers for some videos.
++    /// that solves their challenges. Requests are always anonymous, and
++    /// YouTube provides streams for some videos.
+     ///
+     /// It asks the way the TV app does. Asking the way an ad-free playback
+     /// does (`adPlaybackContext.pyv`) gets streams of a limited tier
+@@ -766,22 +700,55 @@ impl InnerTube {
      /// [`crate::streams::preroll`].
      pub async fn player_streams(&self, video_id: &str) -> Result<(Value, PlayerScript)> {
          let cpn = crate::tracking::new_cpn();
@@ -1973,9 +3188,9 @@ index 87763c8..733146c 100644
 -        if fresh == script {
 -            return Ok((resp, script));
 +        // Try the public web client when the anonymous TV client gets a
-+        // sign-in/bot wall. This sends no cookies or account credentials;
++        // account-confirmation/bot wall. This sends no cookies or credentials;
 +        // YouTube can still refuse the request.
-+        if !self.session.is_signed_in().await? && anonymous_login_wall(&resp) {
++        if anonymous_account_wall(&resp) {
 +            match self.player_web_with(video_id, &cpn, &script).await {
 +                Ok(web) if has_streams(&web) => return Ok((web, script)),
 +                Ok(_) => tracing::debug!(video_id, "anonymous WEB player returned no streams"),
@@ -2010,11 +3225,46 @@ index 87763c8..733146c 100644
      }
  
      async fn player_with(&self, video_id: &str, cpn: &str, script: &PlayerScript) -> Result<Value> {
-@@ -905,6 +938,29 @@ impl InnerTube {
+@@ -799,17 +766,8 @@ impl InnerTube {
+                 }
+             },
+         });
+-        if self.session.is_signed_in().await? {
+-            self.call_as(TV_DOWNGRADED, "player", body).await
+-        } else {
+-            self.send(
+-                TV_DOWNGRADED,
+-                "player",
+-                &with_tv_context(TV_DOWNGRADED, body),
+-                None,
+-            )
+-            .await
+-        }
++        let body = with_tv_context(TV_DOWNGRADED, body);
++        self.send(TV_DOWNGRADED, "player", &body).await
+     }
+ 
+     /// Downloads a player script (2.5 MB), for the challenge solver.
+@@ -824,13 +782,11 @@ impl InnerTube {
+         Ok(resp.text().await?)
+     }
+ 
+-    /// Sends a watch-time report (a URL from [`crate::tracking`]).
++    /// Sends an anonymous watch-time report when YouTube provides a URL.
+     pub async fn report(&self, url: &str) -> Result<()> {
+-        let token = self.session.access_token().await?;
+         let resp = self
+             .http
+             .get(url)
+-            .bearer_auth(token)
+             .header(reqwest::header::USER_AGENT, TV_DOWNGRADED.user_agent)
+             .header(reqwest::header::REFERER, "https://www.youtube.com/tv")
+             .send()
+@@ -905,6 +861,29 @@ impl InnerTube {
      }
  }
  
-+fn anonymous_login_wall(response: &Value) -> bool {
++fn anonymous_account_wall(response: &Value) -> bool {
 +    let status = response
 +        .pointer("/playabilityStatus/status")
 +        .and_then(Value::as_str)
@@ -2040,20 +3290,76 @@ index 87763c8..733146c 100644
  /// `body` with the context of a request from this TV app.
  fn with_tv_context(client: TvClient, mut body: Value) -> Value {
      if !body.is_object() {
-@@ -985,4 +1041,20 @@ mod tests {
+@@ -930,43 +909,26 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use crate::auth::OAuth;
+-    use crate::playlist::Privacy;
+-
+-    /// Signed out without touching any real credential store.
+-    fn api() -> InnerTube {
+-        let http = reqwest::Client::new();
+-        let session = Arc::new(Session::signed_out(OAuth::new(http.clone())));
+-        InnerTube::new(http, session)
+-    }
+ 
+     #[tokio::test]
+-    async fn a_dry_run_sends_no_writes() {
+-        let api = api();
+-        api.set_dry_run(true);
+-        api.add_to_playlist("WL", "dQw4w9WgXcQ").await.unwrap();
+-        api.remove_from_playlist("WL", "dQw4w9WgXcQ").await.unwrap();
+-        api.rate_video("dQw4w9WgXcQ", Rating::Like).await.unwrap();
+-        api.feedback("token").await.unwrap();
+-        api.delete_playlist("PL1").await.unwrap();
+-        let id = api
+-            .create_playlist("Test", Privacy::Private, None)
+-            .await
+-            .unwrap();
+-        assert_eq!(id, "PLdry-run");
+-        assert!(api.post_comment("dQw4w9WgXcQ", "hi").await.is_err());
+-        // Reads aren't answered for: the account's own fail, signed out.
++    async fn account_mutations_are_refused_before_network_access() {
++        let api = InnerTube::with_base(reqwest::Client::new(), "http://127.0.0.1:1");
++        assert!(matches!(
++            api.add_to_playlist("WL", "dQw4w9WgXcQ").await,
++            Err(Error::AccountUnavailable)
++        ));
++        assert!(matches!(
++            api.post_comment("dQw4w9WgXcQ", "hi").await,
++            Err(Error::AccountUnavailable)
++        ));
+         assert!(matches!(
+             api.browse("FEsubscriptions").await,
+-            Err(Error::NotSignedIn)
++            Err(Error::AccountUnavailable)
+         ));
+-        // Off again, writes go out too.
+-        api.set_dry_run(false);
+-        assert!(api.add_to_playlist("WL", "dQw4w9WgXcQ").await.is_err());
+     }
+ 
+     #[test]
+-    fn signed_out_asks_only_for_what_needs_no_account() {
++    fn account_owned_requests_are_identified_before_network_access() {
+         let browse = |id: &str| json!({ "browseId": id });
+         // Anyone's: asked for anonymously.
+         assert!(!needs_account("browse", &browse(HOME)));
+@@ -985,4 +947,20 @@ mod tests {
          assert!(needs_account("like/like", &json!({})));
          assert!(needs_account("subscription/subscribe", &json!({})));
      }
 +
 +    #[test]
-+    fn detects_anonymous_bot_wall_without_treating_other_errors_as_login() {
-+        assert!(anonymous_login_wall(&json!({
++    fn detects_account_confirmation_wall_without_treating_other_errors_as_login() {
++        assert!(anonymous_account_wall(&json!({
 +            "playabilityStatus": {
 +                "status": "LOGIN_REQUIRED",
 +                "reason": "Sign in to confirm you're not a bot"
 +            }
 +        })));
-+        assert!(!anonymous_login_wall(&json!({
++        assert!(!anonymous_account_wall(&json!({
 +            "playabilityStatus": {
 +                "status": "ERROR",
 +                "reason": "The video is unavailable"
@@ -2061,3 +3367,21 @@ index 87763c8..733146c 100644
 +        })));
 +    }
  }
+diff --git a/crates/yt-core/src/lib.rs b/crates/yt-core/src/lib.rs
+index 9126b99..64ba9c3 100644
+--- a/crates/yt-core/src/lib.rs
++++ b/crates/yt-core/src/lib.rs
+@@ -1,4 +1,4 @@
+-//! YouTube logic without any UI: signing in, the InnerTube API, parsing
++//! YouTube logic without any UI: anonymous InnerTube access, parsing
+ //! feeds and search results, reporting watch time and looking up playable
+ //! streams.
+ //!
+@@ -7,7 +7,6 @@
+ 
+ pub mod account;
+ pub mod actions;
+-pub mod auth;
+ pub mod captions;
+ pub mod channel;
+ pub mod comments;

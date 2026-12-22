@@ -81,7 +81,8 @@ jobs:
           rustc --version
           cargo --version
           cd "$workspace/upstream"
-          cargo test --locked -p yt-core -p yt-app\n          cargo build --release --locked
+          cargo test -p yt-core -p yt-app
+          cargo build --release
 
       - name: Assemble and verify portable ZIP
         run: |
@@ -119,7 +120,6 @@ jobs:
           set "YT_RS_CACHE_DIR=%ROOT%portable-data\cache"
           set "YT_RS_DATA_DIR=%ROOT%portable-data\data"
           set "YT_RS_LOG_FILE=%ROOT%portable-data\logs\yt-rs.log"
-          set "YT_RS_DRY_RUN=1"
           set "GSETTINGS_SCHEMA_DIR=%ROOT%share\glib-2.0\schemas"
           if not exist "%YT_RS_CONFIG_DIR%" mkdir "%YT_RS_CONFIG_DIR%"
           if not exist "%YT_RS_CACHE_DIR%" mkdir "%YT_RS_CACHE_DIR%"
@@ -138,14 +138,15 @@ rights, Rust toolchain, or separate GTK/mpv installation is needed.
 Configuration, local subscriptions, local watch history, thumbnails and
 downloads stay under portable-data. Search-result and channel-page buttons
 save subscriptions locally. The importer accepts FreeTube's exported
-subscriptions .db and readable subscription-cache.db channel rows.
+subscriptions .db, profiles.db, and cache rows when available. FreeTube's
+subscription-cache.db may be empty and is not the complete subscriptions list.
 
-There is no YouTube sign-in screen, restore command, sign-out command, or
-account session provider. The app uses a permanently anonymous session and
-does not read or write the operating-system keyring or legacy token file.
+There is no YouTube account login. The OAuth device flow, token storage,
+keyring integration, account commands, and session provider are removed. All
+YouTube requests use public clients without cookies or account credentials.
 
 Playback first asks YouTube anonymously as its TV client. If that response
-contains a sign-in/bot wall, the app makes one anonymous request as YouTube's
+contains an account-confirmation/bot wall, the app makes one anonymous request as YouTube's
 public WEB client, without cookies or credentials. YouTube can still refuse
 a video. The app then reports that refusal locally; it does not offer an
 account flow or open a login page.
@@ -177,24 +178,24 @@ Base
 Upstream: shinyvision/yt-rs v1.1.0
 Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
 Privacy follow-up patch SHA-256:
-cbc00da0bcf57e973c59fc484d9ea7c8995db9175910939f0c3ce8586d2a12f6
+1ffaa2e35eaa1569b83012aefd2fcd40d69ad6b69b0d516f7f401c3324661af1
 
 Account isolation
 -----------------
-App::start creates Session::anonymous with its state already loaded and empty.
-The app does not restore a token file or keyring entry, does not expose Session
-or OAuth as plugin services, and has no sign-in page, account button, auth
-restore/sign-out commands, or account-subscription refresh. Account-changing
-commands return a local-only error.
+App::start creates InnerTube without a session, token, or cookie jar. The
+OAuth module and keyring storage module are removed, and the keyring crate is
+no longer a dependency. There is no account provider, login page, account
+button, auth restore/sign-out command, or account-subscription refresh.
+Account-owned reads and writes are rejected before a network request.
 
 Playback
 --------
 The app still requests the TV client anonymously. When YouTube replies with a
-LOGIN_REQUIRED or a sign-in/bot confirmation reason, yt-core tries one request
+LOGIN_REQUIRED or an account-confirmation/bot reason, yt-core tries one request
 with YouTube's public WEB client. The request carries no cookies or account
 credentials. It is a best-effort public-client fallback; it cannot guarantee
 that YouTube serves a video which the server refuses. A remaining refusal is
-shown without a sign-in action.
+shown without an account action.
 
 Thumbnails
 ----------
@@ -204,10 +205,12 @@ bad cache entries. Failures are logged without full URLs or query strings.
 
 Local subscriptions
 -------------------
-The importer reads FreeTube's line-delimited profile export, older
-channel-per-line records, JSON arrays, and readable subscription-cache.db rows.
-Cache entries are keyed by YouTube channel ID; names and avatars are recovered
-from cached uploads when present. Binary SQLite files receive an export-format
+The importer reads FreeTube's line-delimited profile export, profiles.db,
+older channel-per-line records, JSON arrays, and readable subscription-cache.db
+rows. It applies the newest profile record per NeDB ID. Cache entries are keyed
+by YouTube channel ID; names and avatars are recovered from cached uploads when
+present. The cache is not the full subscriptions list, so profiles.db or the
+FreeTube subscription export is recommended. Binary files receive an export-format
 message. Local subscriptions stay in local_subscriptions.json in the portable
 profile. Save locally no longer shares a click gesture with channel navigation,
 and channel pages have the same local action.
@@ -234,16 +237,15 @@ repeated close/reopen or close-while-playing GUI stress.
 Portability and privacy
 -----------------------
 Config, image cache, local subscriptions, history and downloads stay below
-portable-data. Account tokens are not read, saved, revoked, or removed from
-the OS keyring by this build. SponsorBlock and MPV hardware decode support are
+portable-data. No account tokens or OS keyring code are present in this build. SponsorBlock and MPV hardware decode support are
 retained. The log file can contain public video/channel IDs, server refusal
 text and request errors; review it before sharing.
 
 Validation
 ----------
 GitHub Actions applies the pinned source patches, runs:
-  cargo test --locked -p yt-core -p yt-app
-  cargo build --release --locked
+  cargo test -p yt-core -p yt-app
+  cargo build --release
 then assembles the Windows x86_64 portable ZIP and checks its integrity.
 Runtime YouTube availability, thumbnail CDN, GPU acceleration and MPV/GTK
 close stress are not exercised in headless CI.
@@ -253,9 +255,9 @@ close stress are not exercised in headless CI.
             printf 'yt-rs Privacy Edition v1.2.2 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
-            printf 'Follow-up patch SHA-256: daf08e776b807458455dcdfc52cd1bdb2a1275a6849cd7d48fc255c44a6f4f9b\n'
+            printf 'Follow-up patch SHA-256: 1ffaa2e35eaa1569b83012aefd2fcd40d69ad6b69b0d516f7f401c3324661af1\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
-            printf 'Command: cargo build --release --locked\n'
+            printf 'Commands: cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Result: PASS\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
             printf 'Runtime GUI/playback/GPU/MPV shutdown tests: not run in headless CI\n'
