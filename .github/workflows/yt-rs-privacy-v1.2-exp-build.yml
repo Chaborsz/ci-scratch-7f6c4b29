@@ -130,125 +130,125 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-yt-rs Privacy Edition v1.2.2 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.2 EXP — Windows x86_64 portable build
 
-Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
-rights, Rust toolchain, or separate GTK/mpv installation is needed.
+          Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
+          rights, Rust toolchain, or separate GTK/mpv installation is needed.
 
-Configuration, local subscriptions, local watch history, thumbnails and
-downloads stay under portable-data. Search-result and channel-page buttons
-save subscriptions locally. The importer accepts FreeTube's exported
-subscriptions .db, profiles.db, and cache rows when available. FreeTube's
-subscription-cache.db may be empty and is not the complete subscriptions list.
+          Configuration, local subscriptions, local watch history, thumbnails and
+          downloads stay under portable-data. Search-result and channel-page buttons
+          save subscriptions locally. The importer accepts FreeTube's exported
+          subscriptions .db, profiles.db, and cache rows when available. FreeTube's
+          subscription-cache.db may be empty and is not the complete subscriptions list.
 
-There is no YouTube account login. The OAuth device flow, token storage,
-keyring integration, account commands, and session provider are removed. All
-YouTube requests use public clients without cookies or account credentials.
+          There is no YouTube account login. The OAuth device flow, token storage,
+          keyring integration, account commands, and session provider are removed. All
+          YouTube requests use public clients without cookies or account credentials.
 
-Playback first asks YouTube anonymously as its TV client. If that response
-contains an account-confirmation/bot wall, the app makes one anonymous request as YouTube's
-public WEB client, without cookies or credentials. YouTube can still refuse
-a video. The app then reports that refusal locally; it does not offer an
-account flow or open a login page.
+          Playback first asks YouTube anonymously as its TV client. If that response
+          contains an account-confirmation/bot wall, the app makes one anonymous request as YouTube's
+          public WEB client, without cookies or credentials. YouTube can still refuse
+          a video. The app then reports that refusal locally; it does not offer an
+          account flow or open a login page.
 
-The image loader retries transient responses, tries two YouTube thumbnail
-hosts, and removes invalid cached responses. Local history is recorded only
-after MPV reports a successful file load.
+          The image loader retries transient responses, tries two YouTube thumbnail
+          hosts, and removes invalid cached responses. Local history is recorded only
+          after MPV reports a successful file load.
 
-MPV shutdown keeps the GTK GL context alive until MPV has stopped and its
-client events are drained. The libmpv assertion remains enabled. The last
-Windows build's close behavior was confirmed by the user; headless CI cannot
-repeat GUI close/reopen or GPU decode stress.
+          MPV shutdown keeps the GTK GL context alive until MPV has stopped and its
+          client events are drained. The libmpv assertion remains enabled. The last
+          Windows build's close behavior was confirmed by the user; headless CI cannot
+          repeat GUI close/reopen or GPU decode stress.
 
-SponsorBlock is included. Hardware decoding remains available through MPV.
-Logs are written to portable-data\logs\yt-rs.log. Review logs before sharing:
-they can contain public video/channel IDs and server refusal text.
+          SponsorBlock is included. Hardware decoding remains available through MPV.
+          Logs are written to portable-data\logs\yt-rs.log. Review logs before sharing:
+          they can contain public video/channel IDs and server refusal text.
 
-GitHub Actions runs the yt-core and yt-app test suites, compiles the Windows
-x86_64 executable, packages the runtime DLLs, and checks ZIP integrity. Headless
-CI cannot verify live YouTube/CDN behavior, Windows GUI rendering, or GPU
-acceleration.
+          GitHub Actions runs the yt-core and yt-app test suites, compiles the Windows
+          x86_64 executable, packages the runtime DLLs, and checks ZIP integrity. Headless
+          CI cannot verify live YouTube/CDN behavior, Windows GUI rendering, or GPU
+          acceleration.
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-yt-rs Privacy Edition v1.2.2 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.2 EXP — focused source audit
 
-Base
-----
-Upstream: shinyvision/yt-rs v1.1.0
-Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
-Privacy follow-up patch SHA-256:
-a7365761ea273d8ce0605f8acbc1fae5d313cd19c52be752cff27bf5cf66b3a5
+          Base
+          ----
+          Upstream: shinyvision/yt-rs v1.1.0
+          Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
+          Privacy follow-up patch SHA-256:
+          a7365761ea273d8ce0605f8acbc1fae5d313cd19c52be752cff27bf5cf66b3a5
 
-Account isolation
------------------
-App::start creates InnerTube without a session, token, or cookie jar. The
-OAuth module and keyring storage module are removed, and the keyring crate is
-no longer a dependency. There is no account provider, login page, account
-button, auth restore/sign-out command, or account-subscription refresh.
-Account-owned reads and writes are rejected before a network request.
+          Account isolation
+          -----------------
+          App::start creates InnerTube without a session, token, or cookie jar. The
+          OAuth module and keyring storage module are removed, and the keyring crate is
+          no longer a dependency. There is no account provider, login page, account
+          button, auth restore/sign-out command, or account-subscription refresh.
+          Account-owned reads and writes are rejected before a network request.
 
-Playback
---------
-The app still requests the TV client anonymously. When YouTube replies with a
-LOGIN_REQUIRED or an account-confirmation/bot reason, yt-core tries one request
-with YouTube's public WEB client. The request carries no cookies or account
-credentials. It is a best-effort public-client fallback; it cannot guarantee
-that YouTube serves a video which the server refuses. A remaining refusal is
-shown without an account action.
+          Playback
+          --------
+          The app still requests the TV client anonymously. When YouTube replies with a
+          LOGIN_REQUIRED or an account-confirmation/bot reason, yt-core tries one request
+          with YouTube's public WEB client. The request carries no cookies or account
+          credentials. It is a best-effort public-client fallback; it cannot guarantee
+          that YouTube serves a video which the server refuses. A remaining refusal is
+          shown without an account action.
 
-Thumbnails
-----------
-Failed image requests retry transient network/HTTP responses, try hqdefault
-JPEG from i.ytimg.com and img.youtube.com, reject undecodable bytes, and remove
-bad cache entries. Failures are logged without full URLs or query strings.
+          Thumbnails
+          ----------
+          Failed image requests retry transient network/HTTP responses, try hqdefault
+          JPEG from i.ytimg.com and img.youtube.com, reject undecodable bytes, and remove
+          bad cache entries. Failures are logged without full URLs or query strings.
 
-Local subscriptions
--------------------
-The importer reads FreeTube's line-delimited profile export, profiles.db,
-older channel-per-line records, JSON arrays, and readable subscription-cache.db
-rows. It applies the newest profile record per NeDB ID. Cache entries are keyed
-by YouTube channel ID; names and avatars are recovered from cached uploads when
-present. The cache is not the full subscriptions list, so profiles.db or the
-FreeTube subscription export is recommended. Binary files receive an export-format
-message. Local subscriptions stay in local_subscriptions.json in the portable
-profile. Save locally no longer shares a click gesture with channel navigation,
-and channel pages have the same local action.
+          Local subscriptions
+          -------------------
+          The importer reads FreeTube's line-delimited profile export, profiles.db,
+          older channel-per-line records, JSON arrays, and readable subscription-cache.db
+          rows. It applies the newest profile record per NeDB ID. Cache entries are keyed
+          by YouTube channel ID; names and avatars are recovered from cached uploads when
+          present. The cache is not the full subscriptions list, so profiles.db or the
+          FreeTube subscription export is recommended. Binary files receive an export-format
+          message. Local subscriptions stay in local_subscriptions.json in the portable
+          profile. Save locally no longer shares a click gesture with channel navigation,
+          and channel pages have the same local action.
 
-History
--------
-Local watch history is written after PlayerEvent::Loaded, not when a stream
-lookup merely starts. FreeTube watch-history import remains local and capped
-at 1,000 unique video IDs.
+          History
+          -------
+          Local watch history is written after PlayerEvent::Loaded, not when a stream
+          lookup merely starts. FreeTube watch-history import remains local and capped
+          at 1,000 unique video IDs.
 
-MPV, GTK and OpenGL
-------------------
-In libmpv 0.41.0, misc/dispatch.c line 276 is the recursion assertion inside
-mp_dispatch_queue_process(): mp_assert(!queue->in_process). The earlier v1.2
-note misidentified this as queue destruction. The v1.2.1 code guards nested
-render update() calls. Shutdown releases the GTK-owned render context while
-its GL context and MPV handle are live, clears cached GTK pages, and only then
-stops MPV. GTK redraw work stays on the main loop; callbacks do not call MPV.
+          MPV, GTK and OpenGL
+          ------------------
+          In libmpv 0.41.0, misc/dispatch.c line 276 is the recursion assertion inside
+          mp_dispatch_queue_process(): mp_assert(!queue->in_process). The earlier v1.2
+          note misidentified this as queue destruction. The v1.2.1 code guards nested
+          render update() calls. Shutdown releases the GTK-owned render context while
+          its GL context and MPV handle are live, clears cached GTK pages, and only then
+          stops MPV. GTK redraw work stays on the main loop; callbacks do not call MPV.
 
-The assertion is not removed, disabled, caught, or suppressed. The user
-confirmed the previous Windows build closes correctly. CI cannot exercise
-repeated close/reopen or close-while-playing GUI stress.
+          The assertion is not removed, disabled, caught, or suppressed. The user
+          confirmed the previous Windows build closes correctly. CI cannot exercise
+          repeated close/reopen or close-while-playing GUI stress.
 
-Portability and privacy
------------------------
-Config, image cache, local subscriptions, history and downloads stay below
-portable-data. No account tokens or OS keyring code are present in this build. SponsorBlock and MPV hardware decode support are
-retained. The log file can contain public video/channel IDs, server refusal
-text and request errors; review it before sharing.
+          Portability and privacy
+          -----------------------
+          Config, image cache, local subscriptions, history and downloads stay below
+          portable-data. No account tokens or OS keyring code are present in this build. SponsorBlock and MPV hardware decode support are
+          retained. The log file can contain public video/channel IDs, server refusal
+          text and request errors; review it before sharing.
 
-Validation
-----------
-GitHub Actions applies the pinned source patches, runs:
-  cargo test -p yt-core -p yt-app
-  cargo build --release
-then assembles the Windows x86_64 portable ZIP and checks its integrity.
-Runtime YouTube availability, thumbnail CDN, GPU acceleration and MPV/GTK
-close stress are not exercised in headless CI.
+          Validation
+          ----------
+          GitHub Actions applies the pinned source patches, runs:
+            cargo test -p yt-core -p yt-app
+            cargo build --release
+          then assembles the Windows x86_64 portable ZIP and checks its integrity.
+          Runtime YouTube availability, thumbnail CDN, GPU acceleration and MPV/GTK
+          close stress are not exercised in headless CI.
           EOF
 
           {
