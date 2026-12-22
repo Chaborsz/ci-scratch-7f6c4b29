@@ -359,7 +359,7 @@ index de054ac..9684a85 100644
 +        .into_iter()
 +        .filter_map(|key| record.get(key).and_then(Value::as_array))
 +        .flat_map(|items| items.iter())
-+        .find(Value::is_object);
++        .find(|value| value.is_object());
 +    let name = cached
 +        .and_then(|item| {
 +            ["author", "channelName", "name"]
