@@ -35,7 +35,7 @@ index d38c8c1..008186e 100644
  mod social;
  mod tracker;
 diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
-index fbaa9cf..4cbdc56 100644
+index fbaa9cf..d915e83 100644
 --- a/crates/yt-app/src/playback.rs
 +++ b/crates/yt-app/src/playback.rs
 @@ -257,19 +257,54 @@ fn look_up(video: Video, start: Option<f64>, generation: u64) {
@@ -76,7 +76,7 @@ index fbaa9cf..4cbdc56 100644
 +                match sabr {
 +                    Ok(playback) => {
 +                        let title = (!video.title.is_empty()).then(|| video.title.clone());
-+                        if let Err(error) = app().player.load_sabr(
++                        if let Err(error) = app.player.load_sabr(
 +                            &video.id,
 +                            title,
 +                            playback,
@@ -100,7 +100,7 @@ index fbaa9cf..4cbdc56 100644
      });
  }
 diff --git a/crates/yt-app/src/player/mod.rs b/crates/yt-app/src/player/mod.rs
-index 864e338..b2c2da0 100644
+index 864e338..a235f0d 100644
 --- a/crates/yt-app/src/player/mod.rs
 +++ b/crates/yt-app/src/player/mod.rs
 @@ -16,6 +16,7 @@ use std::rc::Rc;
@@ -176,11 +176,12 @@ index 864e338..b2c2da0 100644
          {
              let mut state = self.state.borrow_mut();
              *state = PlayerState {
-@@ -322,6 +360,95 @@ impl Player {
+@@ -322,6 +360,96 @@ impl Player {
          self.open(streams, &streams.video, start, false)
      }
  
 +    /// Plays a video through YouTube's anonymous SABR/UMP segment protocol.
++    #[export(skip = "uses internal SABR playback types")]
 +    pub fn load_sabr(
 +        &self,
 +        video_id: &str,
@@ -272,7 +273,7 @@ index 864e338..b2c2da0 100644
      /// Opens `video` with the set's audio, from `start` seconds.
      fn open(
          &self,
-@@ -406,6 +533,15 @@ impl Player {
+@@ -406,6 +534,15 @@ impl Player {
      /// [`StreamSet::qualities`]), or back to the one picked automatically,
      /// carrying on from the same moment.
      pub fn set_quality(&self, index: Option<usize>) -> Result<(), String> {
@@ -288,7 +289,7 @@ index 864e338..b2c2da0 100644
          let streams = self.streams().ok_or("no video is playing")?;
          let video = match index {
              Some(i) => streams.qualities.get(i).ok_or("no such quality")?.clone(),
-@@ -610,6 +746,7 @@ impl Player {
+@@ -610,6 +747,7 @@ impl Player {
                  };
              }
              self.live.borrow_mut().take();
@@ -296,7 +297,7 @@ index 864e338..b2c2da0 100644
              self.streams.borrow_mut().take();
          }
      }
-@@ -649,10 +786,14 @@ impl Player {
+@@ -649,10 +787,14 @@ impl Player {
      /// comes with the first position). A recording isn't.
      pub fn is_live(&self) -> bool {
          self.live.borrow().as_ref().is_some_and(|l| !l.recorded)
@@ -311,7 +312,7 @@ index 864e338..b2c2da0 100644
          self.window()
              .filter(|_| !self.live.borrow().as_ref().is_some_and(|l| l.recorded))
      }
-@@ -660,6 +801,15 @@ impl Player {
+@@ -660,6 +802,15 @@ impl Player {
      /// The part that can be watched of what plays in segments: a live
      /// stream's window, or the whole of a recording.
      fn window(&self) -> Option<LiveWindow> {
@@ -327,7 +328,7 @@ index 864e338..b2c2da0 100644
          let live = self.live.borrow();
          let live = live.as_ref()?;
          if live.recorded {
-@@ -707,6 +857,27 @@ impl Player {
+@@ -707,6 +858,27 @@ impl Player {
      }
  
      pub fn seek(&self, position: f64, exact: bool) {
@@ -355,7 +356,7 @@ index 864e338..b2c2da0 100644
          if self.live.borrow().is_some() {
              self.seek_live(position);
              return;
-@@ -775,6 +946,7 @@ impl Player {
+@@ -775,6 +947,7 @@ impl Player {
              tracing::warn!(%error, "MPV stop command failed during shutdown");
          }
          while self.mpv.wait_event(0.0).is_some() {}
