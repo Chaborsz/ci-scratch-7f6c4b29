@@ -132,6 +132,11 @@ jobs:
           tr -d "\\r" < "$nsig_patch" > "$nsig_patch.lf"
           mv "$nsig_patch.lf" "$nsig_patch"
           echo "$expected_nsig_patch_sha  $nsig_patch" | sha256sum -c -
+          # Windows checkout may materialize this upstream Rust file with CRLF,
+          # while the pinned patch is LF. Normalize only this probe checkout file
+          # before applying the matcher patch so `git apply --check` is reliable.
+          native_rs="$workspace/sabr-probe/crates/innertube-js/src/native.rs"
+          sed -i 's/\r$//' "$native_rs"
           git -C "$workspace/sabr-probe" apply --check "$nsig_patch"
           git -C "$workspace/sabr-probe" apply "$nsig_patch"
 
