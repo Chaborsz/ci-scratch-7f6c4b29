@@ -2737,7 +2737,7 @@ index 2db01f9..0000000
 -}
 diff --git a/crates/yt-core/src/auth/storage.rs b/crates/yt-core/src/auth/storage.rs
 deleted file mode 100644
-index 89d2984..0000000
+index a7b85c3..0000000
 --- a/crates/yt-core/src/auth/storage.rs
 +++ /dev/null
 @@ -1,122 +0,0 @@
@@ -2777,7 +2777,7 @@ index 89d2984..0000000
 -
 -impl Store for Keyring {
 -    fn read(&self) -> Result<Option<String>> {
--        match self.entry().�ן�w�.get_password() {
+-        match self.entry()?.get_password() {
 -            Ok(value) => Ok(Some(value)),
 -            Err(keyring::Error::NoEntry) => Ok(None),
 -            Err(_) => Err(Error::Keyring(
@@ -2822,7 +2822,7 @@ index 89d2984..0000000
 -        return Err(Error::NotSignedIn);
 -    }
 -    let value = serde_json::json!({ "refresh_token": token.refresh_token }).to_string();
--    store.write(&value).�ן�w�;
+-    store.write(&value)?;
 -    if store.read()?.as_deref() != Some(&value) {
 -        return Err(Error::Keyring(
 -            "Couldn't verify the saved sign-in. The previous token file has been kept.",
@@ -2843,7 +2843,7 @@ index 89d2984..0000000
 -    let value = match std::fs::read_to_string(path) {
 -        Ok(value) => value,
 -        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
--            remove_legacy(path).�ן�w�;
+-            remove_legacy(path)?;
 -            return Ok(None);
 -        }
 -        Err(e) => return Err(e.into()),
@@ -2864,7 +2864,7 @@ index 89d2984..0000000
 -    Ok(())
 -}
 diff --git a/crates/yt-core/src/error.rs b/crates/yt-core/src/error.rs
-index 4a8bfb6..dd94b73 100644
+index 0a84b02..dd94b73 100644
 --- a/crates/yt-core/src/error.rs
 +++ b/crates/yt-core/src/error.rs
 @@ -1,23 +1,9 @@
@@ -2910,9 +2910,9 @@ index 4a8bfb6..dd94b73 100644
 -
 -impl fmt::Display for OAuthError {
 -    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
--        write!(f, "sign-in failed: {}", self.code).�ן�w�;
+-        write!(f, "sign-in failed: {}", self.code)?;
 -        if let Some(d) = &self.description {
--            write!(f, ": {d}").�ן�w�;
+-            write!(f, ": {d}")?;
 -        }
 -        Ok(())
 -    }
