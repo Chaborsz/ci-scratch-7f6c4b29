@@ -3617,3 +3617,62 @@ diff --git a/crates/yt-core/examples/player.rs b/crates/yt-core/examples/player.
      let resp = api.player(&id, &tracking::new_cpn()).await?;
      println!(
          "playability: {:?}",
+diff --git a/crates/yt-core/examples/browse_raw.rs b/crates/yt-core/examples/browse_raw.rs
+--- a/crates/yt-core/examples/browse_raw.rs
++++ b/crates/yt-core/examples/browse_raw.rs
+@@ -2,10 +2,7 @@
+ //! a page's structure: `cargo run -p yt-core --example browse_raw -- <browse
+ //! ID> [params]`. Only reads.
+ 
+-use std::sync::Arc;
+-
+ use serde_json::json;
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ 
+ #[tokio::main]
+@@ -17,11 +14,7 @@
+         body["params"] = params.into();
+     }
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let resp = InnerTube::new(http, session).call("browse", body).await?;
++    let resp = InnerTube::new(http).call("browse", body).await?;
+     println!(
+         "{}",
+         serde_json::to_string_pretty(&resp).unwrap_or_default()
+diff --git a/crates/yt-core/examples/call_raw.rs b/crates/yt-core/examples/call_raw.rs
+--- a/crates/yt-core/examples/call_raw.rs
++++ b/crates/yt-core/examples/call_raw.rs
+@@ -1,11 +1,8 @@
+-//! Prints the TV client's raw answer to any InnerTube request, for looking
+-//! into an endpoint: `cargo run -p yt-core --example call_raw -- <endpoint>
+-//! '<JSON body>'`; with `WEB=1`, as the web client, signed out. Careful: some
+-//! endpoints change the account.
++//! Prints an anonymous TV client's raw answer to an InnerTube request.
++//! Inspect an endpoint with: `cargo run -p yt-core --example call_raw -- <endpoint>
++//! '<JSON body>'`; with `WEB=1`, as the public web client. Account mutations
++//! are refused locally.
+ 
+-use std::sync::Arc;
+-
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ 
+ #[tokio::main]
+@@ -15,11 +12,7 @@
+     let body =
+         serde_json::from_str(&args.next().unwrap_or_else(|| "{}".into())).expect("a JSON body");
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let youtube = InnerTube::new(http, session);
++    let youtube = InnerTube::new(http);
+     let resp = if std::env::var_os("WEB").is_some() {
+         youtube.call_web(&endpoint, body).await?
+     } else {
