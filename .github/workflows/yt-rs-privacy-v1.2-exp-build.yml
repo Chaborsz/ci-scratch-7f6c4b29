@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.4 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.5 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v124-exp-windows
+  group: ytrs-privacy-v125-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -111,6 +111,14 @@ jobs:
           git -C "$workspace/upstream" apply --check "$followup_v124"
           git -C "$workspace/upstream" apply "$followup_v124"
 
+          followup_v125="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.5-followup.patch"
+          expected_followup_v125_sha="0ff647bea90a7334e13ac552be4f9c24dc2200b5e941b9695e35ddbfd1f93660"
+          tr -d "\\r" < "$followup_v125" > "$followup_v125.lf"
+          mv "$followup_v125.lf" "$followup_v125"
+          echo "$expected_followup_v125_sha  $followup_v125" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$followup_v125"
+          git -C "$workspace/upstream" apply "$followup_v125"
+
           rustc --version
           cargo --version
           cd "$workspace/upstream"
@@ -173,12 +181,35 @@ jobs:
           } > "$workspace/playback-probe.txt"
           cat "$probe_log"
 
+      - name: Record anonymous playback probe output
+        if: always()
+        run: |
+          set -euo pipefail
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          {
+            printf 'Anonymous playback probes for QKYSqU_6Q0k\n'
+            printf 'Both probes use the GitHub runner network; neither exercises GTK/libmpv or the user local network.\n\n'
+            printf 'Direct-stream lookup\n'
+            if [ -s "$workspace/direct-playback-probe.txt" ]; then
+              cat "$workspace/direct-playback-probe.txt"
+            else
+              printf 'No direct-stream output was produced.\n'
+            fi
+            printf '\nRust SABR/UMP reference library probe\n'
+            if [ -s "$workspace/sabr-playback-probe.txt" ]; then
+              cat "$workspace/sabr-playback-probe.txt"
+            else
+              printf 'No SABR/UMP output was produced.\n'
+            fi
+          } > "$workspace/playback-probe.txt"
+          cat "$workspace/playback-probe.txt"
+
       - name: Assemble and verify portable ZIP
         run: |
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -222,6 +253,7 @@ jobs:
           set "PATH=%ROOT%bin;%PATH%"
           set "YT_RS_CONFIG_DIR=%ROOT%portable-data\profile"
           set "YT_RS_CACHE_DIR=%ROOT%portable-data\cache"
+          set "XDG_CACHE_HOME=%ROOT%portable-data\cache"
           set "YT_RS_DATA_DIR=%ROOT%portable-data\data"
           set "YT_RS_LOG_FILE=%ROOT%portable-data\logs\yt-rs.log"
           set "YT_RS_BOTGUARD_EXE=%ROOT%bin\rustypipe-botguard.exe"
@@ -249,19 +281,20 @@ jobs:
 
           There is no YouTube account login. The OAuth device flow, token storage,
           keyring integration, account commands, and session provider are removed. All
-          YouTube requests use public clients without cookies or account credentials.
+          YouTube requests use public clients without account credentials. The SABR session may
+          keep transient public consent state in memory only; it is not saved.
 
-          Playback uses public YouTube clients without cookies or account credentials.
-          When the normal clients return no usable stream, the portable BotGuard helper
-          generates content-bound and session-bound PoTokens and retries the public WEB
-          player request. The helper's V8 snapshot stays under portable-data\cache.
-          This is an anonymous proof-of-origin request, not an account or sign-in flow.
+          Playback first tries public direct formats and anonymous BotGuard proof-of-origin.
+          If those do not yield a usable stream, it uses the pinned Rust SABR/UMP client
+          and passes video and audio segments into libmpv through ytstream callbacks.
+          No Google account login, credentials, or account cookies are used. The SABR
+          client may keep public consent state in memory; it is not saved. BotGuard
+          snapshots and the n-sig cache stay under portable-data\cache.
 
-          This implements FreeTube's PoToken part. FreeTube also has a SABR/UMP reader;
-          yt-rs still needs a compatible MPV input path when YouTube returns SABR-only
-          streams. The build's Playback-Probe.txt records what YouTube returned for the
-          reported video. A refused request is shown locally without offering login.
-
+          YouTube can still refuse an anonymous request, and its GitHub runner network
+          can differ from your connection. Playback-Probe.txt records the headless CI
+          result for the reported video; it does not validate a local GUI playback session.
+          When YouTube refuses playback, yt-rs shows a local error and no sign-in option.
           The image loader retries transient responses, tries two YouTube thumbnail
           hosts, and removes invalid cached responses. Local history is recorded only
           after MPV reports a successful file load.
@@ -292,25 +325,32 @@ jobs:
           41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9
           v1.2.4 BotGuard follow-up patch SHA-256:
           f1dad81386acbf37e163967b4953106856b1752a618eab4664ba4ffdae21a319
+          v1.2.5 SABR/UMP follow-up patch SHA-256:
+          0ff647bea90a7334e13ac552be4f9c24dc2200b5e941b9695e35ddbfd1f93660
 
           Account isolation
           -----------------
-          App::start creates InnerTube without a session, token, or cookie jar. The
-          OAuth module and keyring storage module are removed, and the keyring crate is
-          no longer a dependency. There is no account provider, login page, account
-          button, auth restore/sign-out command, or account-subscription refresh.
-          Account-owned reads and writes are rejected before a network request.
+          The standard InnerTube client has no account session. The OAuth module and
+          keyring storage module are removed, and the keyring crate is no longer a
+          dependency. There is no account provider, login page, account button, auth
+          restore/sign-out command, or account-subscription refresh. Account-owned reads
+          and writes are rejected before a network request. The separate SABR session
+          is anonymous and may hold transient public consent cookies in memory only.
 
           Playback
           --------
-          The fallback tries public TV, WEB, and VISIONOS clients without credentials. If
-          none supplies usable formats, an optional bundled BotGuard helper generates
-          a content-bound token for serviceIntegrityDimensions.poToken and a session-bound
-          token attached as pot to returned stream URLs. Its challenge requests are
-          anonymous and the JS snapshot is kept in portable-data/cache. This covers
-          FreeTube's PoToken mechanism. It does not parse SABR/UMP media; a SABR-only
-          response still needs a native MPV input adapter. The live CI probe records
-          whether YouTube returns direct streams for the user's reported video.
+          Direct playback tries public TV, WEB, and VISIONOS clients without account
+          credentials; the bundled BotGuard helper retries direct playback with anonymous
+          proof-of-origin tokens. If no direct format is usable, yt-app opens the pinned
+          innertube-rs revision 40a419174d39b78838e739107b0a29d12bf1b494 as an anonymous
+          WEB session with an in-process BotGuard/PO-token provider. Its SABR/UMP VOD and
+          live segments are exposed to MPV through ytstream stream callbacks. VOD seeking
+          repositions the session and opens fresh readers. The n-sig cache and BotGuard
+          snapshot are directed to portable-data/cache. There are no account credentials,
+          sign-in flow, or persisted account cookies; the anonymous session may retain
+          public consent state in memory only. YouTube can still refuse the client or IP.
+          Playback-Probe.txt records CI network results separately from app compilation;
+          headless CI does not prove playback through GTK/libmpv on the user's network.
 
           Thumbnails
           ----------
@@ -372,11 +412,13 @@ jobs:
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
             printf 'v1.2.4 patch SHA-256: f1dad81386acbf37e163967b4953106856b1752a618eab4664ba4ffdae21a319\n'
+            printf 'v1.2.5 patch SHA-256: 0ff647bea90a7334e13ac552be4f9c24dc2200b5e941b9695e35ddbfd1f93660\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p yt-core -p yt-app; cargo build --release\n'
-            printf 'Result: PASS\n'
+            printf 'Build/test/package result: PASS\n'
+            printf 'Anonymous media result: see Playback-Probe.txt; CI network may be blocked\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
-            printf 'Runtime GUI/playback/GPU/MPV shutdown tests: not run in headless CI\n'
+            printf 'Runtime GUI playback, GPU decode, and MPV shutdown stress: not run in headless CI\n'
           } > "$dist/Build-Validation.txt"
 
           test -s "$dist/bin/yt-rs.exe"
@@ -390,9 +432,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30

@@ -1,0 +1,617 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index df07f50..a3842e9 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -20,6 +20,7 @@ yt-core = { path = "crates/yt-core" }
+ yt-export = { path = "crates/yt-export" }
+ yt-export-macros = { path = "crates/yt-export-macros" }
+ yt-gi = { path = "crates/yt-gi" }
++innertube = { git = "https://github.com/moderntube/innertube-rs", rev = "40a419174d39b78838e739107b0a29d12bf1b494" }
+ 
+ anyhow = "1"
+ bytes = "1"
+diff --git a/crates/yt-app/Cargo.toml b/crates/yt-app/Cargo.toml
+index 8bcb70e..e9fb956 100644
+--- a/crates/yt-app/Cargo.toml
++++ b/crates/yt-app/Cargo.toml
+@@ -15,6 +15,7 @@ path = "src/main.rs"
+ yt-core.workspace = true
+ yt-export.workspace = true
+ yt-gi.workspace = true
++innertube.workspace = true
+ adw.workspace = true
+ rand.workspace = true
+ anyhow.workspace = true
+diff --git a/crates/yt-app/src/main.rs b/crates/yt-app/src/main.rs
+index d38c8c1..008186e 100644
+--- a/crates/yt-app/src/main.rs
++++ b/crates/yt-app/src/main.rs
+@@ -19,6 +19,7 @@ mod playlists;
+ mod plugins;
+ mod runtime;
+ mod search;
++mod sabr;
+ mod settings;
+ mod social;
+ mod tracker;
+diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
+index fbaa9cf..4cbdc56 100644
+--- a/crates/yt-app/src/playback.rs
++++ b/crates/yt-app/src/playback.rs
+@@ -257,19 +257,54 @@ fn look_up(video: Video, start: Option<f64>, generation: u64) {
+         if GENERATION.with(Cell::get) != generation {
+             return;
+         }
++        let position = start
++            .or(resume)
++            .or_else(|| fallback_resume(&video))
++            .unwrap_or(0.0);
+         match lookup {
+             Ok(streams) => {
+-                let start = start
+-                    .or(resume)
+-                    .or_else(|| fallback_resume(&video))
+-                    .unwrap_or(0.0);
+                 let mut streams = (*streams).clone();
+                 if streams.title.is_none() && !video.title.is_empty() {
+                     streams.title = Some(video.title.clone());
+                 }
+-                load(&video.id, &streams, start, generation).await;
++                load(&video.id, &streams, position, generation).await;
++            }
++            Err(direct_error) => {
++                tracing::info!(
++                    video_id = video.id,
++                    error = %direct_error,
++                    "direct media URLs unavailable; trying anonymous SABR/UMP"
++                );
++                let id = video.id.clone();
++                let sabr = runtime::background(async move {
++                    crate::sabr::open(&id, position).await
++                })
++                .await;
++                if GENERATION.with(Cell::get) != generation {
++                    return;
++                }
++                match sabr {
++                    Ok(playback) => {
++                        let title = (!video.title.is_empty()).then(|| video.title.clone());
++                        if let Err(error) = app().player.load_sabr(
++                            &video.id,
++                            title,
++                            playback,
++                            position,
++                        ) {
++                            failed(&error.to_string(), None);
++                        }
++                    }
++                    Err(sabr_error) => {
++                        tracing::warn!(
++                            video_id = video.id,
++                            error = %sabr_error,
++                            "anonymous SABR/UMP playback failed"
++                        );
++                        unplayable(video, Some(position), direct_error, generation);
++                    }
++                }
+             }
+-            Err(e) => unplayable(video, start, e, generation),
+         }
+     });
+ }
+diff --git a/crates/yt-app/src/player/mod.rs b/crates/yt-app/src/player/mod.rs
+index 864e338..b2c2da0 100644
+--- a/crates/yt-app/src/player/mod.rs
++++ b/crates/yt-app/src/player/mod.rs
+@@ -16,6 +16,7 @@ use std::rc::Rc;
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ 
++use innertube::{Playback as SabrPlayback, SegmentSource};
+ use gtk::glib;
+ use serde::{Deserialize, Serialize};
+ use yt_core::streams::chunked::Refresh;
+@@ -84,6 +85,39 @@ struct LiveSession {
+     recorded: bool,
+ }
+ 
++/// The anonymous SABR session kept alive while MPV consumes its tracks.
++enum SabrSession {
++    Vod(innertube::SegmentVod),
++    Live(innertube::SabrStream),
++}
++
++impl SabrSession {
++    fn is_live(&self) -> bool {
++        matches!(self, Self::Live(_))
++    }
++
++    fn duration(&self) -> Option<f64> {
++        match self {
++            Self::Vod(vod) => Some(vod.duration_ms() as f64 / 1000.0),
++            Self::Live(_) => None,
++        }
++    }
++
++    fn track(&self, video: bool, start_ms: i64) -> Box<dyn SegmentSource> {
++        match self {
++            Self::Vod(vod) => Box::new(vod.track(video, start_ms)),
++            Self::Live(live) => Box::new(live.segment_track(video)),
++        }
++    }
++
++    fn set_playhead_ms(&self, ms: i64) {
++        match self {
++            Self::Vod(vod) => vod.set_playhead_ms(ms),
++            Self::Live(live) => live.set_playhead_ms(ms),
++        }
++    }
++}
++
+ #[derive(Clone, Debug)]
+ pub enum PlayerEvent {
+     /// A video started loading.
+@@ -134,6 +168,8 @@ pub struct Player {
+     state: RefCell<PlayerState>,
+     /// The streams of the loaded video.
+     streams: RefCell<Option<StreamSet>>,
++    /// Active SABR/UMP session, when playback uses server-provided segments.
++    sabr: RefCell<Option<SabrSession>>,
+     /// Captions added to the loaded video: language, title, SRT and mpv's
+     /// track ID (none until mpv has loaded them).
+     captions: RefCell<Vec<AddedCaptions>>,
+@@ -235,6 +271,7 @@ impl Player {
+                 ..PlayerState::default()
+             }),
+             streams: RefCell::new(None),
++            sabr: RefCell::new(None),
+             captions: RefCell::new(Vec::new()),
+             listeners: RefCell::new(Vec::new()),
+             seeking: Cell::new(false),
+@@ -287,6 +324,7 @@ impl Player {
+         if self.shutting_down.get() {
+             return Err(MpvError("player is shutting down".into()));
+         }
++        self.sabr.borrow_mut().take();
+         {
+             let mut state = self.state.borrow_mut();
+             *state = PlayerState {
+@@ -322,6 +360,95 @@ impl Player {
+         self.open(streams, &streams.video, start, false)
+     }
+ 
++    /// Plays a video through YouTube's anonymous SABR/UMP segment protocol.
++    pub fn load_sabr(
++        &self,
++        video_id: &str,
++        title: Option<String>,
++        playback: SabrPlayback,
++        start: f64,
++    ) -> Result<(), MpvError> {
++        if self.shutting_down.get() {
++            return Err(MpvError("player is shutting down".into()));
++        }
++        let session = match playback {
++            SabrPlayback::Vod(vod) => SabrSession::Vod(vod),
++            SabrPlayback::Live(live) => SabrSession::Live(live),
++        };
++        let duration = session.duration();
++        let live = session.is_live();
++        let mut streams = StreamSet::default();
++        streams.title = title;
++        streams.duration = duration;
++        streams.live = live;
++        streams.video.label = Some("SABR".into());
++        streams.audio = Some(Stream::default());
++        *self.streams.borrow_mut() = Some(streams);
++        *self.live.borrow_mut() = None;
++        *self.sabr.borrow_mut() = Some(session);
++        *self.playing.borrow_mut() = None;
++        self.captions.borrow_mut().clear();
++        protocol::clear_failure();
++        let _ = self.mpv.set_option("loop-file", "no");
++        {
++            let mut state = self.state.borrow_mut();
++            *state = PlayerState {
++                video_id: Some(video_id.to_owned()),
++                position: if live { 0.0 } else { start.max(0.0) },
++                duration: duration.unwrap_or(0.0),
++                volume: state.volume,
++                muted: state.muted,
++                speed: state.speed,
++                stable_volume: state.stable_volume,
++                quality: Some("SABR".into()),
++                auto_quality: true,
++                ..PlayerState::default()
++            };
++        }
++        self.emit(PlayerEvent::Loading {
++            video_id: video_id.to_owned(),
++        });
++        self.open_sabr(start, false)
++    }
++
++    /// Opens the active SABR tracks at a media-time position.
++    fn open_sabr(&self, start: f64, paused: bool) -> Result<(), MpvError> {
++        if self.shutting_down.get() {
++            return Err(MpvError("player is shutting down".into()));
++        }
++        let start_ms = (start.max(0.0) * 1000.0) as i64;
++        let session = self.sabr.borrow();
++        let Some(session) = session.as_ref() else {
++            return Err(MpvError("no SABR playback session is active".into()));
++        };
++        if !session.is_live() || start > 0.0 {
++            session.set_playhead_ms(start_ms);
++        }
++        let video_url = protocol::url_for_segments(session.track(true, start_ms));
++        let audio_url = protocol::url_for_segments(session.track(false, start_ms));
++        let title = self
++            .streams
++            .borrow()
++            .as_ref()
++            .and_then(|streams| streams.title.as_deref().map(quote));
++        let mut options = vec![
++            format!("audio-file={}", quote(&audio_url)),
++            "rebase-start-time=no".to_owned(),
++        ];
++        if let Some(title) = title {
++            options.push(format!("force-media-title={title}"));
++        }
++        self.expects_audio.set(true);
++        self.mpv.command(&[
++            "loadfile",
++            &video_url,
++            "replace",
++            "-1",
++            &options.join(","),
++        ])?;
++        self.mpv.set_flag("pause", paused)
++    }
++
+     /// Opens `video` with the set's audio, from `start` seconds.
+     fn open(
+         &self,
+@@ -406,6 +533,15 @@ impl Player {
+     /// [`StreamSet::qualities`]), or back to the one picked automatically,
+     /// carrying on from the same moment.
+     pub fn set_quality(&self, index: Option<usize>) -> Result<(), String> {
++        if self.sabr.borrow().is_some() {
++            if index.is_some() {
++                return Err("SABR quality is selected by YouTube".into());
++            }
++            let state = self.state();
++            self.open_sabr(state.position, state.paused)
++                .map_err(|e| e.to_string())?;
++            return Ok(());
++        }
+         let streams = self.streams().ok_or("no video is playing")?;
+         let video = match index {
+             Some(i) => streams.qualities.get(i).ok_or("no such quality")?.clone(),
+@@ -610,6 +746,7 @@ impl Player {
+                 };
+             }
+             self.live.borrow_mut().take();
++            self.sabr.borrow_mut().take();
+             self.streams.borrow_mut().take();
+         }
+     }
+@@ -649,10 +786,14 @@ impl Player {
+     /// comes with the first position). A recording isn't.
+     pub fn is_live(&self) -> bool {
+         self.live.borrow().as_ref().is_some_and(|l| !l.recorded)
++            || self.sabr.borrow().as_ref().is_some_and(SabrSession::is_live)
+     }
+ 
+     /// A live stream's window, for the UI: a recording shows as a video.
+     fn live_window(&self) -> Option<LiveWindow> {
++        if self.sabr.borrow().as_ref().is_some_and(SabrSession::is_live) {
++            return self.window();
++        }
+         self.window()
+             .filter(|_| !self.live.borrow().as_ref().is_some_and(|l| l.recorded))
+     }
+@@ -660,6 +801,15 @@ impl Player {
+     /// The part that can be watched of what plays in segments: a live
+     /// stream's window, or the whole of a recording.
+     fn window(&self) -> Option<LiveWindow> {
++        if let Some(SabrSession::Live(live)) = self.sabr.borrow().as_ref() {
++            let stats = live.stats();
++            let start = stats.live_min_seekable_ms?;
++            let edge = stats.live_max_seekable_ms.or(stats.live_head_ms)?;
++            return Some(LiveWindow {
++                start: start as f64 / 1000.0,
++                edge: edge as f64 / 1000.0,
++            });
++        }
+         let live = self.live.borrow();
+         let live = live.as_ref()?;
+         if live.recorded {
+@@ -707,6 +857,27 @@ impl Player {
+     }
+ 
+     pub fn seek(&self, position: f64, exact: bool) {
++        if self.sabr.borrow().is_some() {
++            let window = self.window();
++            let target = if position.is_finite() {
++                window.map_or(position.max(0.0), |w| position.clamp(w.start, w.edge))
++            } else {
++                window.map_or(self.state.borrow().position, |w| w.edge)
++            };
++            let (from, paused) = {
++                let state = self.state.borrow();
++                (state.position, state.paused)
++            };
++            if self.open_sabr(target, paused).is_ok() {
++                self.emit(PlayerEvent::Seeking { from, to: target });
++                let mut state = self.state.borrow_mut();
++                state.position = target;
++                state.live = window;
++                drop(state);
++                self.emit(PlayerEvent::Position(target));
++            }
++            return;
++        }
+         if self.live.borrow().is_some() {
+             self.seek_live(position);
+             return;
+@@ -775,6 +946,7 @@ impl Player {
+             tracing::warn!(%error, "MPV stop command failed during shutdown");
+         }
+         while self.mpv.wait_event(0.0).is_some() {}
++        self.sabr.borrow_mut().take();
+         self.streams.borrow_mut().take();
+         self.playing.borrow_mut().take();
+         self.live.borrow_mut().take();
+diff --git a/crates/yt-app/src/player/protocol.rs b/crates/yt-app/src/player/protocol.rs
+index 19edcfa..c955eb0 100644
+--- a/crates/yt-app/src/player/protocol.rs
++++ b/crates/yt-app/src/player/protocol.rs
+@@ -13,6 +13,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+ 
++use innertube::SegmentSource;
+ use yt_core::streams::Stream;
+ use yt_core::streams::chunked::{ChunkedReader, Refresh};
+ use yt_core::streams::live::{LiveReader, SharedHead};
+@@ -36,6 +37,10 @@ pub enum Source {
+         /// A live stream's recording (see `StreamSet::recorded`).
+         recorded: bool,
+     },
++    /// UMP media segments emitted by the anonymous SABR playback session.
++    Segments {
++        track: Arc<Mutex<Option<Box<dyn SegmentSource>>>>,
++    },
+ }
+ 
+ struct Registered {
+@@ -71,6 +76,24 @@ pub fn url_for(stream: &Stream, source: Source) -> String {
+     format!("{PROTOCOL}://{id}")
+ }
+ 
++/// Registers a SABR track for one MPV stream callback.
++pub fn url_for_segments(track: Box<dyn SegmentSource>) -> String {
++    let id = NEXT.fetch_add(1, Ordering::Relaxed);
++    let mut registered = REGISTERED.lock().unwrap();
++    let registered = registered.get_or_insert_with(HashMap::new);
++    registered.retain(|k, _| *k + KEPT > id);
++    registered.insert(
++        id,
++        Registered {
++            stream: Stream::default(),
++            source: Source::Segments {
++                track: Arc::new(Mutex::new(Some(track))),
++            },
++        },
++    );
++    format!("{PROTOCOL}://{id}")
++}
++
+ /// Why a stream gave up since the last call, if one did. Call it when
+ /// playback stops short: a stream that can't be read ends like one at its
+ /// end.
+@@ -86,6 +109,35 @@ pub fn clear_failure() {
+ enum Reader {
+     Chunked(ChunkedReader),
+     Live(LiveReader),
++    Segments(SegmentReader),
++}
++
++/// Reads self-contained UMP pieces as one byte stream for MPV's demuxer.
++struct SegmentReader {
++    track: Box<dyn SegmentSource>,
++    pending: Vec<u8>,
++    offset: usize,
++}
++
++impl SegmentReader {
++    fn read(&mut self, out: &mut [u8]) -> usize {
++        if out.is_empty() {
++            return 0;
++        }
++        loop {
++            if self.offset < self.pending.len() {
++                let n = out.len().min(self.pending.len() - self.offset);
++                out[..n].copy_from_slice(&self.pending[self.offset..self.offset + n]);
++                self.offset += n;
++                return n;
++            }
++            let Some(piece) = self.track.next_piece() else {
++                return 0;
++            };
++            self.pending = piece.bytes;
++            self.offset = 0;
++        }
++    }
+ }
+ 
+ /// One open stream: mpv's cookie.
+@@ -132,10 +184,19 @@ unsafe extern "C" fn open(
+                 );
+                 Reader::Live(if *recorded { reader.recorded() } else { reader })
+             }
++            Source::Segments { track } => {
++                let track = track.lock().ok()?.take()?;
++                Reader::Segments(SegmentReader {
++                    track,
++                    pending: Vec::new(),
++                    offset: 0,
++                })
++            }
+         };
+         let cancelled = match &reader {
+             Reader::Chunked(r) => r.cancel_flag(),
+             Reader::Live(r) => r.cancel_flag(),
++            Reader::Segments(r) => r.track.interrupt_handle(),
+         };
+         Some((
+             Open {
+@@ -188,6 +249,7 @@ unsafe extern "C" fn read(cookie: *mut c_void, buf: *mut c_char, size: u64) -> i
+     let result = with_reader(cookie, |reader| match reader {
+         Reader::Chunked(r) => r.read(buf),
+         Reader::Live(r) => r.read(buf),
++        Reader::Segments(r) => Ok(r.read(buf)),
+     });
+     match result {
+         Some((Ok(n), _)) => n as i64,
+@@ -200,6 +262,7 @@ unsafe extern "C" fn seek(cookie: *mut c_void, offset: i64) -> i64 {
+     let result = with_reader(cookie, |reader| match reader {
+         Reader::Chunked(r) => r.seek(offset.max(0) as u64),
+         Reader::Live(_) => Err(std::io::ErrorKind::Unsupported.into()),
++        Reader::Segments(_) => Err(std::io::ErrorKind::Unsupported.into()),
+     });
+     match result {
+         Some((Ok(position), _)) => position as i64,
+@@ -211,6 +274,7 @@ unsafe extern "C" fn size(cookie: *mut c_void) -> i64 {
+     let result = with_reader(cookie, |reader| match reader {
+         Reader::Chunked(r) => r.size(),
+         Reader::Live(_) => Err(std::io::ErrorKind::Unsupported.into()),
++        Reader::Segments(_) => Err(std::io::ErrorKind::Unsupported.into()),
+     });
+     match result {
+         Some((Ok(size), _)) => size as i64,
+@@ -228,3 +292,71 @@ unsafe extern "C" fn cancel(cookie: *mut c_void) {
+     let open = unsafe { &*(cookie as *const Open) };
+     open.cancelled.store(true, Ordering::Relaxed);
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::collections::VecDeque;
++
++    struct Pieces {
++        pieces: VecDeque<innertube::SegmentPiece>,
++        interrupted: Arc<AtomicBool>,
++        cursor: i64,
++    }
++
++    impl SegmentSource for Pieces {
++        fn next_piece(&mut self) -> Option<innertube::SegmentPiece> {
++            let piece = self.pieces.pop_front()?;
++            self.cursor = piece.start_ms;
++            Some(piece)
++        }
++
++        fn reposition(&mut self, ms: i64) {
++            self.cursor = ms;
++        }
++
++        fn interrupt_handle(&self) -> Arc<AtomicBool> {
++            self.interrupted.clone()
++        }
++
++        fn cursor_ms(&self) -> i64 {
++            self.cursor
++        }
++    }
++
++    #[test]
++    fn segment_reader_concatenates_complete_media_pieces_for_mpv() {
++        let pieces = VecDeque::from([
++            innertube::SegmentPiece {
++                itag: 137,
++                start_ms: 0,
++                bytes: b"init".to_vec(),
++            },
++            innertube::SegmentPiece {
++                itag: 137,
++                start_ms: 5_000,
++                bytes: b"segment".to_vec(),
++            },
++        ]);
++        let track = Pieces {
++            pieces,
++            interrupted: Arc::default(),
++            cursor: 0,
++        };
++        let mut reader = SegmentReader {
++            track: Box::new(track),
++            pending: Vec::new(),
++            offset: 0,
++        };
++        let mut output = Vec::new();
++        let mut buf = [0; 3];
++        loop {
++            let n = reader.read(&mut buf);
++            if n == 0 {
++                break;
++            }
++            output.extend_from_slice(&buf[..n]);
++        }
++        assert_eq!(output, b"initsegment");
++    }
++}
+diff --git a/crates/yt-app/src/sabr.rs b/crates/yt-app/src/sabr.rs
+new file mode 100644
+index 0000000..e829d45
+--- /dev/null
++++ b/crates/yt-app/src/sabr.rs
+@@ -0,0 +1,46 @@
++//! Anonymous SABR/UMP playback, used when YouTube does not expose direct media URLs.
++
++use std::sync::{Arc, OnceLock};
++
++use innertube::{ClientConfig, NSigSolver, Playback, PlaybackOptions, Session};
++
++struct Client {
++    session: Session,
++    solver: NSigSolver,
++    pot: Arc<dyn innertube::PoTokenProvider>,
++}
++
++impl Client {
++    fn new() -> Result<Self, String> {
++        let session = Session::new(ClientConfig::web()).map_err(|e| e.to_string())?;
++        let solver = NSigSolver::new();
++        let pot = innertube::pot_provider(
++            innertube::PotBackendKind::Native,
++            innertube::WEB_USER_AGENT,
++        );
++        Ok(Self { session, solver, pot })
++    }
++}
++
++static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
++
++/// Opens a public WEB playback session without account credentials or sign-in.
++pub async fn open(video_id: &str, start: f64) -> Result<Playback, String> {
++    let client = CLIENT
++        .get_or_init(Client::new)
++        .as_ref()
++        .map_err(Clone::clone)?;
++    let options = PlaybackOptions {
++        vod_start_ms: (start.max(0.0) * 1000.0) as i64,
++        ..PlaybackOptions::default()
++    };
++    Playback::open(
++        &client.session,
++        &client.solver,
++        client.pot.clone(),
++        video_id,
++        &options,
++    )
++    .await
++    .map_err(|e| e.to_string())
++}
