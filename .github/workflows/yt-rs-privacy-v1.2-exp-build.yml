@@ -70,7 +70,7 @@ jobs:
           git -C "$workspace/upstream" apply --check "$patch"
           git -C "$workspace/upstream" apply "$patch"
 
-          followup="$workspace/build-input/patch-input/yt-rs-Privacy-Edition-v1.2.3-followup.patch"
+          followup="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.3-followup.patch"
           expected_followup_sha="41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9"
           # Windows checkout may normalize text patches to CRLF; hash and apply canonical LF bytes.
           tr -d "\r" < "$followup" > "$followup.lf"
