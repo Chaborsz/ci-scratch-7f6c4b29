@@ -3413,3 +3413,48 @@ diff --git a/crates/yt-core/examples/streams.rs b/crates/yt-core/examples/stream
      let resolver = Resolver::new(
          youtube,
          ResolverOptions::default(),
+diff --git a/crates/yt-core/examples/social.rs b/crates/yt-core/examples/social.rs
+--- a/crates/yt-core/examples/social.rs
++++ b/crates/yt-core/examples/social.rs
+@@ -1,9 +1,5 @@
+-//! Exercises the watch page, comments and channel calls against the saved
+-//! sign-in, without writing anything: `cargo run -p yt-core --example social -- VIDEO_ID`.
++//! Exercises the watch page, comments and channel calls anonymously; run with: `cargo run -p yt-core --example social -- VIDEO_ID`.
+ 
+-use std::sync::Arc;
+-
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ 
+ #[tokio::main]
+@@ -12,11 +8,7 @@
+         .nth(1)
+         .unwrap_or_else(|| "Vd7iuPV_AF0".into());
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let api = InnerTube::new(http, session);
++    let api = InnerTube::new(http);
+ 
+     let watch = api.watch(&video_id).await?;
+     let owner = watch.owner.clone().unwrap_or_default();
+@@ -134,17 +126,5 @@
+     if let Some(handle) = &owner.handle {
+         println!("resolve {handle}: {}", api.resolve_handle(handle).await?);
+     }
+-    let subs = api.subscriptions().await?;
+-    println!(
+-        "subscriptions: {} channels, {} with avatars",
+-        subs.len(),
+-        subs.iter().filter(|c| c.avatar.is_some()).count()
+-    );
+-    let account = api.account().await?.unwrap_or_default();
+-    println!(
+-        "account: handle {:?}, photo {}",
+-        account.handle,
+-        account.photo.is_some()
+-    );
+     Ok(())
+ }
