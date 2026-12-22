@@ -1,5 +1,5 @@
 diff --git a/crates/innertube-js/src/native.rs b/crates/innertube-js/src/native.rs
-index 8ca53b1..c779d4b 100644
+index 8ca53b1..8814410 100644
 --- a/crates/innertube-js/src/native.rs
 +++ b/crates/innertube-js/src/native.rs
 @@ -173,34 +173,75 @@ pub(crate) fn solve_resident(
@@ -162,5 +162,23 @@ index 8ca53b1..c779d4b 100644
 -var pad=1,SIGN=function(u){var J=new g.U(u);J.set("alr","yes");return J};
 +var pad=1,SIGN=function(u,w="signature",h="signature"){u=new g.U(u);u.set("alr","yes");return u};
  })(_yt_player);"#;
+         assert_eq!(ident_of(src).as_deref(), Some("SIGN"));
+     }
+@@ -394,7 +435,7 @@ var pad=1,SIGN=function(u){var J=new g.U(u);J.set("alr","yes");return J};
+     #[test]
+     fn a_candidate_after_a_decoy_in_the_same_var_list_is_found() {
+         let src = r#"var _yt_player={};(function(g){var window=this;
+-var decoy=function(x){return x},SIGN=function(u){var J=new g.U(u);J.set("alr","yes");return J};
++var decoy=function(x){return x},SIGN=function(u,w="signature",h="signature"){u=new g.U(u);var J=new g.U(u);J.set("alr","yes");return J};
+ })(_yt_player);"#;
+         assert_eq!(ident_of(src).as_deref(), Some("SIGN"));
+     }
+@@ -402,7 +443,7 @@ var decoy=function(x){return x},SIGN=function(u){var J=new g.U(u);J.set("alr","y
+     #[test]
+     fn the_dot_call_iife_shape_is_found() {
+         let src = r#"(function(){var window=this;
+-SIGN=function(u){var J=new U(u);J.set("alr","yes");return J};
++SIGN=function(u,w="signature",h="signature"){u=new U(u);var J=new U(u);J.set("alr","yes");return J};
+ }).call(this);"#;
          assert_eq!(ident_of(src).as_deref(), Some("SIGN"));
      }

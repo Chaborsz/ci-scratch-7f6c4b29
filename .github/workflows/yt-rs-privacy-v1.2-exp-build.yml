@@ -128,7 +128,7 @@ jobs:
           git -C "$workspace/upstream" apply "$followup_v126"
 
           nsig_patch="$workspace/patch-input/innertube-rs-v1.2.6-nsig.patch"
-          expected_nsig_patch_sha="5feae576ae83ee6bf53023e71da037ac67852367d962eb67cd5bbe04bb093c47"
+          expected_nsig_patch_sha="33ec13dcd3f24eec2339fe559ce55d3843a098d7648daef7c0bd2588369a835a"
           tr -d "\\r" < "$nsig_patch" > "$nsig_patch.lf"
           mv "$nsig_patch.lf" "$nsig_patch"
           echo "$expected_nsig_patch_sha  $nsig_patch" | sha256sum -c -
@@ -355,7 +355,7 @@ jobs:
           v1.2.6 playback follow-up patch SHA-256:
           509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead
           v1.2.6 n-sig matcher patch SHA-256:
-          5feae576ae83ee6bf53023e71da037ac67852367d962eb67cd5bbe04bb093c47
+          33ec13dcd3f24eec2339fe559ce55d3843a098d7648daef7c0bd2588369a835a
 
           Account isolation
           -----------------
@@ -448,7 +448,7 @@ jobs:
             printf 'v1.2.4 patch SHA-256: f1dad81386acbf37e163967b4953106856b1752a618eab4664ba4ffdae21a319\n'
             printf 'v1.2.5 patch SHA-256: 356afe55ac025b9af35ae9fa9359e47ee80b133964b1440874cad498d89d37cc\n'
             printf 'v1.2.6 playback patch SHA-256: 509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead\n'
-            printf 'v1.2.6 n-sig matcher patch SHA-256: 5feae576ae83ee6bf53023e71da037ac67852367d962eb67cd5bbe04bb093c47\n'
+            printf 'v1.2.6 n-sig matcher patch SHA-256: 33ec13dcd3f24eec2339fe559ce55d3843a098d7648daef7c0bd2588369a835a\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
