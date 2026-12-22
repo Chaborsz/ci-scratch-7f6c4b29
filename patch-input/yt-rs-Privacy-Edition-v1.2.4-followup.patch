@@ -26,10 +26,11 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
  use tokio::sync::Mutex;
  
  use crate::account::{self, Account};
-@@ -68,6 +70,14 @@
+@@ -68,6 +70,15 @@
  const WEB_CLIENT_NAME_ID: &str = "1";
  const WEB_CLIENT_VERSION: &str = "2.20261001.00.00";
  const WEB_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
++const WEB_PO_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.10 Safari/605.1.1";
 +const SAMSUNG_TV: TvClient = TvClient {
 +    version: "5.20260707",
 +    user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
@@ -221,7 +222,7 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +            .arg("--snapshot-file")
 +            .arg(&config.snapshot)
 +            .arg("--user-agent")
-+            .arg(WEB_USER_AGENT)
++            .arg(WEB_PO_USER_AGENT)
 +            .arg("--video-id")
 +            .arg(&video_id);
 +        if let Some(visitor_data) = visitor_data {
@@ -278,7 +279,7 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +            "client": {
 +                "clientName": WEB_CLIENT_NAME,
 +                "clientVersion": WEB_CLIENT_VERSION,
-+                "userAgent": WEB_USER_AGENT,
++                "userAgent": WEB_PO_USER_AGENT,
 +                "visitorData": &tokens.visitor_data,
 +                "hl": "en",
              },
@@ -292,7 +293,7 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +                "{}/youtubei/v1/player?prettyPrint=false",
 +                self.base
 +            ))
-+            .header(reqwest::header::USER_AGENT, WEB_USER_AGENT)
++            .header(reqwest::header::USER_AGENT, WEB_PO_USER_AGENT)
 +            .header(reqwest::header::ORIGIN, "https://www.youtube.com")
 +            .header(
 +                reqwest::header::REFERER,
