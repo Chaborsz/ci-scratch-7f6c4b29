@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.3 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.4 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v123-exp-windows
+  group: ytrs-privacy-v124-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -34,6 +34,23 @@ jobs:
           repository: shinyvision/yt-rs
           ref: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
           path: upstream
+
+      - name: Checkout pinned RustyPipe BotGuard helper
+        uses: actions/checkout@v4
+        with:
+          repository: hapnan/rustypipe-botguard
+          ref: d8315b6ce9e4e6d187e28bbc04542eaea0b4296b
+          path: botguard
+
+      - name: Build portable BotGuard helper
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-pc-windows-msvc --toolchain stable
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo +stable build --locked --release --target x86_64-pc-windows-msvc --manifest-path "$env:GITHUB_WORKSPACE\botguard\Cargo.toml"
+          $helper = Join-Path $env:GITHUB_WORKSPACE "botguard\target\x86_64-pc-windows-msvc\release\rustypipe-botguard.exe"
+          if (!(Test-Path $helper)) { throw "BotGuard helper build did not produce $helper" }
 
       - name: Install Windows GTK4 and MPV build dependencies
         uses: msys2/setup-msys2@v2
@@ -79,6 +96,14 @@ jobs:
           git -C "$workspace/upstream" apply --check "$followup"
           git -C "$workspace/upstream" apply "$followup"
 
+          followup_v124="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.4-followup.patch"
+          expected_followup_v124_sha="7d3189759060bad005f3dfe82f9f1c5762c04f66fb32c46817fae9b15ce068c9"
+          tr -d "\\r" < "$followup_v124" > "$followup_v124.lf"
+          mv "$followup_v124.lf" "$followup_v124"
+          echo "$expected_followup_v124_sha  $followup_v124" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$followup_v124"
+          git -C "$workspace/upstream" apply "$followup_v124"
+
           rustc --version
           cargo --version
           cd "$workspace/upstream"
@@ -90,15 +115,27 @@ jobs:
         run: |
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          mkdir -p "$workspace/botguard-probe-cache"
+          export YT_RS_BOTGUARD_EXE="$(cygpath -w "$workspace/botguard/target/x86_64-pc-windows-msvc/release/rustypipe-botguard.exe")"
+          export YT_RS_BOTGUARD_SNAPSHOT="$(cygpath -w "$workspace/botguard-probe-cache/bg_snapshot.bin")"
           cd "$workspace/upstream"
-          cargo run --release -p yt-core --example streams -- QKYSqU_6Q0k
+          probe_log="$workspace/playback-probe.txt"
+          if cargo run --release -p yt-core --example streams -- QKYSqU_6Q0k > "$probe_log" 2>&1; then
+            printf 'Result: PASS\n' >> "$probe_log"
+          else
+            status=$?
+            printf 'Result: FAIL (exit %s)\n' "$status" >> "$probe_log"
+            cat "$probe_log"
+            exit "$status"
+          fi
+          cat "$probe_log"
 
       - name: Assemble and verify portable ZIP
         run: |
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.3-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -106,6 +143,7 @@ jobs:
             "$dist/share/icons" "$dist/portable-data/profile" \
             "$dist/portable-data/cache" "$dist/portable-data/data"
           cp "$workspace/upstream/target/release/yt-rs.exe" "$dist/bin/"
+          cp "$workspace/botguard/target/x86_64-pc-windows-msvc/release/rustypipe-botguard.exe" "$dist/bin/"
           cp -r "$prefix/lib/gdk-pixbuf-2.0" "$prefix/lib/girepository-1.0" "$dist/lib/"
           cp -r "$prefix/share/glib-2.0/schemas" "$dist/share/glib-2.0/"
           cp -r "$prefix/share/icons/Adwaita" "$prefix/share/icons/hicolor" "$dist/share/icons/"
@@ -119,6 +157,20 @@ jobs:
           done
           cp "$workspace/upstream/LICENSE" "$dist/UPSTREAM-LICENSE-MIT.txt"
           cp -r "$input/profile/config/." "$dist/portable-data/profile/"
+          cp "$workspace/botguard/LICENSE" "$dist/RUSTYPIPE-BOTGUARD-LICENSE.txt"
+          if [ -f "$workspace/playback-probe.txt" ]; then cp "$workspace/playback-probe.txt" "$dist/Playback-Probe.txt"; fi
+
+          cat > "$dist/portable-data/profile/init.lua" <<'LUA'
+          -- Privacy Edition profile. The app keeps tracking and history local.
+          app.hook("youtube.suggestions", function()
+            return app.array{}
+          end)
+
+          -- Avoid stream lookups when a pointer only crosses a video card.
+          app.hook("streams.prefetch", function()
+            return nil
+          end)
+          LUA
 
           cat > "$dist/Start-yt-rs-Privacy.bat" <<'BAT'
           @echo off
@@ -129,6 +181,8 @@ jobs:
           set "YT_RS_CACHE_DIR=%ROOT%portable-data\cache"
           set "YT_RS_DATA_DIR=%ROOT%portable-data\data"
           set "YT_RS_LOG_FILE=%ROOT%portable-data\logs\yt-rs.log"
+          set "YT_RS_BOTGUARD_EXE=%ROOT%bin\rustypipe-botguard.exe"
+          set "YT_RS_BOTGUARD_SNAPSHOT=%ROOT%portable-data\cache\botguard-snapshot.bin"
           set "GSETTINGS_SCHEMA_DIR=%ROOT%share\glib-2.0\schemas"
           if not exist "%YT_RS_CONFIG_DIR%" mkdir "%YT_RS_CONFIG_DIR%"
           if not exist "%YT_RS_CACHE_DIR%" mkdir "%YT_RS_CACHE_DIR%"
@@ -139,7 +193,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.3 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.4 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -154,11 +208,16 @@ jobs:
           keyring integration, account commands, and session provider are removed. All
           YouTube requests use public clients without cookies or account credentials.
 
-          Playback first asks YouTube anonymously as its TV client. If that response
-          contains an account-confirmation/bot wall, the app makes one anonymous request as YouTube's
-          public WEB client, without cookies or credentials. YouTube can still refuse
-          a video. The app then reports that refusal locally; it does not offer an
-          account flow or open a login page.
+          Playback uses public YouTube clients without cookies or account credentials.
+          When the normal clients return no usable stream, the portable BotGuard helper
+          generates content-bound and session-bound PoTokens and retries the public WEB
+          player request. The helper's V8 snapshot stays under portable-data\cache.
+          This is an anonymous proof-of-origin request, not an account or sign-in flow.
+
+          This implements FreeTube's PoToken part. FreeTube also has a SABR/UMP reader;
+          yt-rs still needs a compatible MPV input path when YouTube returns SABR-only
+          streams. The build's Playback-Probe.txt records what YouTube returned for the
+          reported video. A refused request is shown locally without offering login.
 
           The image loader retries transient responses, tries two YouTube thumbnail
           hosts, and removes invalid cached responses. Local history is recorded only
@@ -180,14 +239,16 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.3 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.4 EXP — focused source audit
 
           Base
           ----
           Upstream: shinyvision/yt-rs v1.1.0
           Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
-          Privacy follow-up patch SHA-256:
+          v1.2.3 follow-up patch SHA-256:
           41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9
+          v1.2.4 BotGuard follow-up patch SHA-256:
+          7d3189759060bad005f3dfe82f9f1c5762c04f66fb32c46817fae9b15ce068c9
 
           Account isolation
           -----------------
@@ -199,12 +260,14 @@ jobs:
 
           Playback
           --------
-          The app still requests the TV client anonymously. When YouTube replies with a
-          LOGIN_REQUIRED or an account-confirmation/bot reason, yt-core tries one request
-          with YouTube's public WEB client. The request carries no cookies or account
-          credentials. It is a best-effort public-client fallback; it cannot guarantee
-          that YouTube serves a video which the server refuses. A remaining refusal is
-          shown without an account action.
+          The fallback tries public TV, WEB, and VISIONOS clients without credentials. If
+          none supplies usable formats, an optional bundled BotGuard helper generates
+          a content-bound token for serviceIntegrityDimensions.poToken and a session-bound
+          token attached as pot to returned stream URLs. Its challenge requests are
+          anonymous and the JS snapshot is kept in portable-data/cache. This covers
+          FreeTube's PoToken mechanism. It does not parse SABR/UMP media; a SABR-only
+          response still needs a native MPV input adapter. The live CI probe records
+          whether YouTube returns direct streams for the user's reported video.
 
           Thumbnails
           ----------
@@ -261,10 +324,11 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.3 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.4 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
-            printf 'Follow-up patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
+            printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
+            printf 'v1.2.4 patch SHA-256: 7d3189759060bad005f3dfe82f9f1c5762c04f66fb32c46817fae9b15ce068c9\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Result: PASS\n'
@@ -283,9 +347,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.3-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.3-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.3-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.4-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30
