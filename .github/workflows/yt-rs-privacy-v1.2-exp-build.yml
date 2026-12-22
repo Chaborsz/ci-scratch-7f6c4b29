@@ -120,7 +120,7 @@ jobs:
           git -C "$workspace/upstream" apply "$followup_v125"
 
           followup_v126="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.6-followup.patch"
-          expected_followup_v126_sha="509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead"
+          expected_followup_v126_sha="bf504ce3f857625053a5728fa1f5702f043ec6809c0a4fc8b916e5becacf70c4"
           tr -d "\\r" < "$followup_v126" > "$followup_v126.lf"
           mv "$followup_v126.lf" "$followup_v126"
           echo "$expected_followup_v126_sha  $followup_v126" | sha256sum -c -
@@ -353,7 +353,7 @@ jobs:
           v1.2.5 SABR/UMP follow-up patch SHA-256:
           356afe55ac025b9af35ae9fa9359e47ee80b133964b1440874cad498d89d37cc
           v1.2.6 playback follow-up patch SHA-256:
-          509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead
+          bf504ce3f857625053a5728fa1f5702f043ec6809c0a4fc8b916e5becacf70c4
           v1.2.6 n-sig matcher patch SHA-256:
           4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc
 
@@ -447,7 +447,7 @@ jobs:
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
             printf 'v1.2.4 patch SHA-256: f1dad81386acbf37e163967b4953106856b1752a618eab4664ba4ffdae21a319\n'
             printf 'v1.2.5 patch SHA-256: 356afe55ac025b9af35ae9fa9359e47ee80b133964b1440874cad498d89d37cc\n'
-            printf 'v1.2.6 playback patch SHA-256: 509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead\n'
+            printf 'v1.2.6 playback patch SHA-256: bf504ce3f857625053a5728fa1f5702f043ec6809c0a4fc8b916e5becacf70c4\n'
             printf 'v1.2.6 n-sig matcher patch SHA-256: 4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'

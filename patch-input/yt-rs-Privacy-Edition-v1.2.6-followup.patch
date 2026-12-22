@@ -1,17 +1,17 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 7a205be..5cc11ea 100644
+index 7a205be..a91e6bf 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -22,6 +22,9 @@ yt-export-macros = { path = "crates/yt-export-macros" }
- yt-gi = { path = "crates/yt-gi" }
- innertube = { git = "https://github.com/moderntube/innertube-rs", rev = "40a419174d39b78838e739107b0a29d12bf1b494" }
+@@ -50,6 +50,9 @@ tracing = "0.1"
+ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ url = "2"
  
 +[patch."https://github.com/moderntube/innertube-rs"]
 +innertube = { path = "../sabr-probe/crates/innertube" }
 +
- anyhow = "1"
- bytes = "1"
- cairo-rs = "0.22"
+ [profile.dev.package."*"]
+ # Optimize dependencies even in debug builds, so the UI stays smooth.
+ opt-level = 2
 diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
 index a168636..fac46e7 100644
 --- a/crates/yt-app/src/playback.rs
