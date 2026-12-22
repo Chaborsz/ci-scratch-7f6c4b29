@@ -97,7 +97,7 @@ jobs:
           git -C "$workspace/upstream" apply "$followup"
 
           followup_v124="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.4-followup.patch"
-          expected_followup_v124_sha="7d3189759060bad005f3dfe82f9f1c5762c04f66fb32c46817fae9b15ce068c9"
+          expected_followup_v124_sha="23ca06398c95c54958cf685a4a4ecbcbd7229733fb14468f02e4df37f73a3469"
           tr -d "\\r" < "$followup_v124" > "$followup_v124.lf"
           mv "$followup_v124.lf" "$followup_v124"
           echo "$expected_followup_v124_sha  $followup_v124" | sha256sum -c -
@@ -248,7 +248,7 @@ jobs:
           v1.2.3 follow-up patch SHA-256:
           41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9
           v1.2.4 BotGuard follow-up patch SHA-256:
-          7d3189759060bad005f3dfe82f9f1c5762c04f66fb32c46817fae9b15ce068c9
+          23ca06398c95c54958cf685a4a4ecbcbd7229733fb14468f02e4df37f73a3469
 
           Account isolation
           -----------------
@@ -328,7 +328,7 @@ jobs:
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
-            printf 'v1.2.4 patch SHA-256: 7d3189759060bad005f3dfe82f9f1c5762c04f66fb32c46817fae9b15ce068c9\n'
+            printf 'v1.2.4 patch SHA-256: 23ca06398c95c54958cf685a4a4ecbcbd7229733fb14468f02e4df37f73a3469\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Result: PASS\n'
