@@ -1,5 +1,5 @@
 diff --git a/crates/innertube-js/src/native.rs b/crates/innertube-js/src/native.rs
-index 8ca53b1..8814410 100644
+index 8ca53b1..0e79429 100644
 --- a/crates/innertube-js/src/native.rs
 +++ b/crates/innertube-js/src/native.rs
 @@ -173,34 +173,75 @@ pub(crate) fn solve_resident(
@@ -178,7 +178,7 @@ index 8ca53b1..8814410 100644
      fn the_dot_call_iife_shape_is_found() {
          let src = r#"(function(){var window=this;
 -SIGN=function(u){var J=new U(u);J.set("alr","yes");return J};
-+SIGN=function(u,w="signature",h="signature"){u=new U(u);var J=new U(u);J.set("alr","yes");return J};
++SIGN=function(u,w="signature",h="signature"){u=new globalThis.U(u);var J=new globalThis.U(u);J.set("alr","yes");return J};
  }).call(this);"#;
          assert_eq!(ident_of(src).as_deref(), Some("SIGN"));
      }
