@@ -3458,3 +3458,29 @@ diff --git a/crates/yt-core/examples/social.rs b/crates/yt-core/examples/social.
 -    );
      Ok(())
  }
+diff --git a/crates/yt-core/examples/live_chat.rs b/crates/yt-core/examples/live_chat.rs
+--- a/crates/yt-core/examples/live_chat.rs
++++ b/crates/yt-core/examples/live_chat.rs
+@@ -3,9 +3,6 @@
+ //! [top|live] [pages]`. Only reads.
+ 
+ use std::collections::BTreeMap;
+-use std::sync::Arc;
+-
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ use yt_core::live_chat::{self, ChatAction, ChatView};
+ 
+@@ -20,11 +17,7 @@
+     };
+     let pages: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(3);
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let youtube = InnerTube::new(http, session);
++    let youtube = InnerTube::new(http);
+     let mut token = live_chat::token(&channel, &video, view);
+     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+     for n in 0..pages {
