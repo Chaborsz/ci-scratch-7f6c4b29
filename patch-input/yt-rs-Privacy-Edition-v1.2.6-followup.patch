@@ -1,0 +1,54 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 7a205be..5cc11ea 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -22,6 +22,9 @@ yt-export-macros = { path = "crates/yt-export-macros" }
+ yt-gi = { path = "crates/yt-gi" }
+ innertube = { git = "https://github.com/moderntube/innertube-rs", rev = "40a419174d39b78838e739107b0a29d12bf1b494" }
+ 
++[patch."https://github.com/moderntube/innertube-rs"]
++innertube = { path = "../sabr-probe/crates/innertube" }
++
+ anyhow = "1"
+ bytes = "1"
+ cairo-rs = "0.22"
+diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
+index a168636..fac46e7 100644
+--- a/crates/yt-app/src/playback.rs
++++ b/crates/yt-app/src/playback.rs
+@@ -301,7 +301,7 @@ fn look_up(video: Video, start: Option<f64>, generation: u64) {
+                             error = %sabr_error,
+                             "anonymous SABR/UMP playback failed"
+                         );
+-                        unplayable(video, Some(position), direct_error, generation);
++                        failed(&format!("Anonymous playback failed: {sabr_error}"), None);
+                     }
+                 }
+             }
+diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
+index 38f8618..03b8c82 100644
+--- a/crates/yt-core/src/innertube.rs
++++ b/crates/yt-core/src/innertube.rs
+@@ -882,9 +882,20 @@ impl InnerTube {
+         .map_err(|_| Error::Streams("the BotGuard helper timed out".into()))?
+         .map_err(|error| Error::Streams(format!("couldn't start the BotGuard helper: {error}")))?;
+         if !output.status.success() {
++            // The helper deliberately writes no token data to stderr, but its error there
++            // is the only way to distinguish a local runtime failure from a YouTube block.
++            let detail = String::from_utf8_lossy(&output.stderr)
++                .lines()
++                .map(str::trim)
++                .filter(|line| !line.is_empty())
++                .take(3)
++                .collect::<Vec<_>>()
++                .join(" | ");
++            let detail: String = detail.chars().take(768).collect();
+             return Err(Error::Streams(format!(
+-                "the BotGuard helper exited with status {}",
+-                output.status
++                "the BotGuard helper exited with status {}{}",
++                output.status,
++                if detail.is_empty() { String::new() } else { format!(": {detail}") }
+             )));
+         }
+         let tokens: WebPoTokens = serde_json::from_slice(&output.stdout)

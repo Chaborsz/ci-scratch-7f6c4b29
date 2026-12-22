@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.5 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.6 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v125-exp-windows
+  group: ytrs-privacy-v126-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -119,8 +119,25 @@ jobs:
           git -C "$workspace/upstream" apply --check "$followup_v125"
           git -C "$workspace/upstream" apply "$followup_v125"
 
+          followup_v126="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.6-followup.patch"
+          expected_followup_v126_sha="509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead"
+          tr -d "\\r" < "$followup_v126" > "$followup_v126.lf"
+          mv "$followup_v126.lf" "$followup_v126"
+          echo "$expected_followup_v126_sha  $followup_v126" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$followup_v126"
+          git -C "$workspace/upstream" apply "$followup_v126"
+
+          nsig_patch="$workspace/patch-input/innertube-rs-v1.2.6-nsig.patch"
+          expected_nsig_patch_sha="2cbd8c5ea2f9e6dae66886c4978359df41682e41835dafb8bdafb257df526f7d"
+          tr -d "\\r" < "$nsig_patch" > "$nsig_patch.lf"
+          mv "$nsig_patch.lf" "$nsig_patch"
+          echo "$expected_nsig_patch_sha  $nsig_patch" | sha256sum -c -
+          git -C "$workspace/sabr-probe" apply --check "$nsig_patch"
+          git -C "$workspace/sabr-probe" apply "$nsig_patch"
+
           rustc --version
           cargo --version
+          cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube-js
           cd "$workspace/upstream"
           cargo test -p yt-core -p yt-app
           cargo build --release
@@ -209,7 +226,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -268,7 +285,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.5 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.6 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -287,6 +304,9 @@ jobs:
           Playback first tries public direct formats and anonymous BotGuard proof-of-origin.
           If those do not yield a usable stream, it uses the pinned Rust SABR/UMP client
           and passes video and audio segments into libmpv through ytstream callbacks.
+          The Rust n-sig matcher follows YouTube.js's current structural match for the
+          URL and signature arguments. If SABR still fails, the app displays the resolver
+          error; BotGuard helper errors include a short local stderr detail, not token output.
           No Google account login, credentials, or account cookies are used. The SABR
           client may keep public consent state in memory; it is not saved. BotGuard
           snapshots and the n-sig cache stay under portable-data\cache.
@@ -315,7 +335,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.5 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.6 EXP — focused source audit
 
           Base
           ----
@@ -327,6 +347,10 @@ jobs:
           f1dad81386acbf37e163967b4953106856b1752a618eab4664ba4ffdae21a319
           v1.2.5 SABR/UMP follow-up patch SHA-256:
           356afe55ac025b9af35ae9fa9359e47ee80b133964b1440874cad498d89d37cc
+          v1.2.6 playback follow-up patch SHA-256:
+          509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead
+          v1.2.6 n-sig matcher patch SHA-256:
+          2cbd8c5ea2f9e6dae66886c4978359df41682e41835dafb8bdafb257df526f7d
 
           Account isolation
           -----------------
@@ -351,6 +375,10 @@ jobs:
           public consent state in memory only. YouTube can still refuse the client or IP.
           Playback-Probe.txt records CI network results separately from app compilation;
           headless CI does not prove playback through GTK/libmpv on the user's network.
+          The n-sig native path now uses the current YouTube.js match conditions (defaulted
+          signature parameters plus URL construction and the integrity marker), reducing
+          false matches from older player layouts. This change is covered by the
+          innertube-js unit tests and the same anonymous VOD probe used by CI.
 
           Thumbnails
           ----------
@@ -399,6 +427,7 @@ jobs:
           Validation
           ----------
           GitHub Actions applies the pinned source patches, runs:
+            cargo test --manifest-path sabr-probe/Cargo.toml -p innertube-js
             cargo test -p yt-core -p yt-app
             cargo build --release
           then assembles the Windows x86_64 portable ZIP and checks its integrity.
@@ -407,14 +436,16 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.5 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.6 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
             printf 'v1.2.4 patch SHA-256: f1dad81386acbf37e163967b4953106856b1752a618eab4664ba4ffdae21a319\n'
             printf 'v1.2.5 patch SHA-256: 356afe55ac025b9af35ae9fa9359e47ee80b133964b1440874cad498d89d37cc\n'
+            printf 'v1.2.6 playback patch SHA-256: 509baf4c3decceb8075c5627301297359636b7c82152b761e85cd9f80aa2eead\n'
+            printf 'v1.2.6 n-sig matcher patch SHA-256: 2cbd8c5ea2f9e6dae66886c4978359df41682e41835dafb8bdafb257df526f7d\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
-            printf 'Commands: cargo test -p yt-core -p yt-app; cargo build --release\n'
+            printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
             printf 'Anonymous media result: see Playback-Probe.txt; CI network may be blocked\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
@@ -432,9 +463,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.5-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30

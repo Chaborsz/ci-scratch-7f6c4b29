@@ -1,0 +1,165 @@
+diff --git a/crates/innertube-js/src/native.rs b/crates/innertube-js/src/native.rs
+index 8ca53b1..c779d4b 100644
+--- a/crates/innertube-js/src/native.rs
++++ b/crates/innertube-js/src/native.rs
+@@ -173,34 +173,74 @@ pub(crate) fn solve_resident(
+     resident::solve(key, Box::new(move || prepare(&owned)), challenges)
+ }
+ 
+-/// The marker ejs keys on: a function whose body contains, as a direct statement, a call
+-/// `<Identifier>.<prop>("alr", "yes")`.
+-///
+-/// In a typical build the literal pair occurs four times; only one is the signing function:
+-///   * `D.get("alr")||D.set("alr","yes")` is a LogicalExpression, not a call statement
+-///   * `mR=async function(…){ H.set("alr","yes") }` is excluded as async
+-///   * `this.Zq.set("alr","yes")` has `this` as callee object, not an Identifier
+-///   * `V3=function(…){ …J.set("alr","yes")… }` is the one we want
+-fn has_marker(body: &FunctionBody) -> bool {
+-    body.statements.iter().any(|st| {
+-        let Statement::ExpressionStatement(es) = st else { return false };
+-        let Expression::CallExpression(call) = &es.expression else { return false };
+-        let ident_object = match &call.callee {
+-            Expression::StaticMemberExpression(m) => matches!(m.object, Expression::Identifier(_)),
+-            Expression::ComputedMemberExpression(m) => matches!(m.object, Expression::Identifier(_)),
+-            _ => false,
+-        };
+-        if !ident_object || call.arguments.len() != 2 {
+-            return false;
+-        }
+-        fn lit<'a>(a: &'a Argument<'a>) -> Option<&'a str> {
+-            match a {
+-                Argument::StringLiteral(s) => Some(s.value.as_str()),
+-                _ => None,
++/// Match the current YouTube.js n/sig extraction shape: a function with a URL argument,
++/// two defaulted signature arguments, a URL-constructor assignment, and the direct
++/// `set("alr", "yes")` call. The old identifier-only marker selected a different
++/// function in newer player builds and left the vendored ejs solver with no solution.
++fn has_nsig_shape(function: &Function) -> bool {
++    let params = &function.params.items;
++    let Some(url_name) = params
++        .first()
++        .and_then(|parameter| parameter.pattern.get_identifier_name())
++    else {
++        return false;
++    };
++    if params.len() < 3
++        || params[1].initializer.is_none()
++        || params[2].initializer.is_none()
++    {
++        return false;
++    }
++    let Some(body) = function.body.as_deref() else {
++        return false;
++    };
++
++    let mut has_url_constructor = false;
++    let mut has_integrity_marker = false;
++    for statement in &body.statements {
++        let Statement::ExpressionStatement(es) = statement else { continue };
++        match &es.expression {
++            Expression::AssignmentExpression(assignment) => {
++                let assigns_url = matches!(
++                    &assignment.left,
++                    AssignmentTarget::AssignmentTargetIdentifier(identifier)
++                        if identifier.name.as_str() == url_name
++                );
++                if assigns_url
++                    && let Expression::NewExpression(new) = &assignment.right
++                    && matches!(
++                        &new.callee,
++                        Expression::StaticMemberExpression(_)
++                            | Expression::ComputedMemberExpression(_)
++                    )
++                {
++                    has_url_constructor = true;
++                }
+             }
++            Expression::CallExpression(call) => {
++                let is_member_call = matches!(
++                    &call.callee,
++                    Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_)
++                );
++                if !is_member_call || call.arguments.len() != 2 {
++                    continue;
++                }
++                fn literal<'a>(argument: &'a Argument<'a>) -> Option<&'a str> {
++                    match argument {
++                        Argument::StringLiteral(value) => Some(value.value.as_str()),
++                        _ => None,
++                    }
++                }
++                has_integrity_marker |= literal(&call.arguments[0]) == Some("alr")
++                    && literal(&call.arguments[1]) == Some("yes");
++            }
++            _ => {}
+         }
+-        lit(&call.arguments[0]) == Some("alr") && lit(&call.arguments[1]) == Some("yes")
+-    })
++        if has_url_constructor && has_integrity_marker {
++            return true;
++        }
++    }
++    false
+ }
+ 
+ /// Every `(name, body)` a top-level statement introduces for a non-async function.
+@@ -209,17 +249,17 @@ fn has_marker(body: &FunctionBody) -> bool {
+ /// `var pad=1,SIGN=function(u){…};`. ejs's `extract` pushes every declarator into its
+ /// candidate list, so we do too. Taking only the first would bind the wrong name or miss
+ /// the signing function.
+-fn candidates<'a>(st: &'a Statement<'a>, src: &'a str) -> Vec<(&'a str, &'a FunctionBody<'a>)> {
+-    let non_async = |f: &'a Function<'a>| (!f.r#async).then_some(f.body.as_deref()).flatten();
++fn candidates<'a>(st: &'a Statement<'a>, src: &'a str) -> Vec<(&'a str, &'a Function<'a>)> {
++    let non_async = |f: &'a Function<'a>| (!f.r#async).then_some(f);
+     match st {
+         Statement::FunctionDeclaration(f) => match (&f.id, non_async(f)) {
+-            (Some(id), Some(b)) => vec![(id.name.as_str(), b)],
++            (Some(id), Some(function)) => vec![(id.name.as_str(), function)],
+             _ => vec![],
+         },
+         Statement::ExpressionStatement(es) => match &es.expression {
+             Expression::AssignmentExpression(a) => match &a.right {
+                 Expression::FunctionExpression(f) => non_async(f)
+-                    .map(|b| vec![(a.left.span().source_text(src), b)])
++                    .map(|function| vec![(a.left.span().source_text(src), function)])
+                     .unwrap_or_default(),
+                 _ => vec![],
+             },
+@@ -230,7 +270,7 @@ fn candidates<'a>(st: &'a Statement<'a>, src: &'a str) -> Vec<(&'a str, &'a Func
+             .iter()
+             .filter_map(|d| match &d.init {
+                 Some(Expression::FunctionExpression(f)) => {
+-                    non_async(f).map(|b| (d.id.span().source_text(src), b))
++                    non_async(f).map(|function| (d.id.span().source_text(src), function))
+                 }
+                 _ => None,
+             })
+@@ -316,8 +356,8 @@ pub(crate) fn prepare(player_js: &str) -> Option<String> {
+     let mut ident: Option<&str> = None;
+     let mut matches = 0usize;
+     for st in body.statements.iter() {
+-        for (name, fn_body) in candidates(st, player_js) {
+-            if has_marker(fn_body) {
++        for (name, function) in candidates(st, player_js) {
++            if has_nsig_shape(function) {
+                 matches += 1;
+                 ident = Some(name);
+             }
+@@ -359,7 +399,7 @@ mod tests {
+ var decoy1=function(a){var D=new g.U(a);D.get("alr")||D.set("alr","yes");return D};
+ mR=async function(a){var H=new g.U(a);H.set("alr","yes");return H};
+ Klass=function(){};Klass.prototype.go=function(){this.Zq.set("alr","yes")};
+-SIGN=function(u,w,h){var J=new g.U(u,!0);J.set("alr","yes");return J};
++SIGN=function(u,w="signature",h="signature"){u=new g.U(u,!0);u.set("alr","yes");return u};
+ sideEffect();
+ })(_yt_player);"#;
+ 
+@@ -385,7 +425,7 @@ sideEffect();
+     #[test]
+     fn the_signing_declarator_is_bound_in_a_multi_declarator_var() {
+         let src = r#"var _yt_player={};(function(g){var window=this;
+-var pad=1,SIGN=function(u){var J=new g.U(u);J.set("alr","yes");return J};
++var pad=1,SIGN=function(u,w="signature",h="signature"){u=new g.U(u);u.set("alr","yes");return u};
+ })(_yt_player);"#;
+         assert_eq!(ident_of(src).as_deref(), Some("SIGN"));
+     }
