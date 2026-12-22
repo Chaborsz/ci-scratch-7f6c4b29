@@ -1,7 +1,8 @@
 diff --git a/Cargo.toml b/Cargo.toml
+index df07f50..343e594 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -44,7 +44,7 @@
+@@ -44,7 +44,7 @@ serde = { version = "1", features = ["derive", "rc"] }
  serde_json = { version = "1", features = ["preserve_order"] }
  sha2 = "0.11"
  thiserror = "2"
@@ -10,7 +11,39 @@ diff --git a/Cargo.toml b/Cargo.toml
  tracing = "0.1"
  tracing-subscriber = { version = "0.3", features = ["env-filter"] }
  url = "2"
+diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
+index fbaa9cf..b4a798f 100644
+--- a/crates/yt-app/src/playback.rs
++++ b/crates/yt-app/src/playback.rs
+@@ -305,12 +305,7 @@ fn unplayable(video: Video, start: Option<f64>, error: yt_core::Error, generatio
+         }
+         Unplayable::SignIn => {
+             tracing::warn!(video_id = id, reason = %reason, "YouTube refused anonymous playback");
+-            failed(
+-                &format!(
+-                    "{reason}\n\nPrivacy Edition is local-only and does not sign in to YouTube. YouTube did not provide an anonymous stream for this video."
+-                ),
+-                None,
+-            )
++            failed("YouTube did not provide a public stream for this video.", None)
+         }
+         Unplayable::MembersOnly => {
+             let url = match channel_id {
+diff --git a/crates/yt-app/src/tracker.rs b/crates/yt-app/src/tracker.rs
+index 210fe3c..a340471 100644
+--- a/crates/yt-app/src/tracker.rs
++++ b/crates/yt-app/src/tracker.rs
+@@ -37,7 +37,7 @@ impl WatchTracker {
+             youtube,
+             active: RefCell::new(None),
+             origin: Instant::now(),
+-            enabled: std::cell::Cell::new(true),
++            enabled: std::cell::Cell::new(false),
+         })
+     }
+ 
 diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
+index c86cfaa..833b6e8 100644
 --- a/crates/yt-core/src/innertube.rs
 +++ b/crates/yt-core/src/innertube.rs
 @@ -2,10 +2,12 @@
@@ -26,23 +59,15 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
  use tokio::sync::Mutex;
  
  use crate::account::{self, Account};
-@@ -68,6 +70,15 @@
+@@ -68,6 +70,7 @@ const WEB_CLIENT_NAME: &str = "WEB";
  const WEB_CLIENT_NAME_ID: &str = "1";
  const WEB_CLIENT_VERSION: &str = "2.20261001.00.00";
  const WEB_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
 +const WEB_PO_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.10 Safari/605.1.1";
-+const SAMSUNG_TV: TvClient = TvClient {
-+    version: "5.20260707",
-+    user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
-+};
-+const VISIONOS_CLIENT_NAME: &str = "VISIONOS";
-+const VISIONOS_CLIENT_ID: &str = "101";
-+const VISIONOS_CLIENT_VERSION: &str = "1.02";
-+const VISIONOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
- /// Search suggestions while typing, as youtube.com gets them.
- const SUGGEST_URL: &str = "https://suggestqueries-clients6.youtube.com/complete/search";
- 
-@@ -93,6 +103,21 @@
+ const SAMSUNG_TV: TvClient = TvClient {
+     version: "5.20260707",
+     user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+@@ -101,6 +104,21 @@ pub struct InnerTube {
      http: reqwest::Client,
      base: String,
      player_script: Mutex<Option<PlayerScript>>,
@@ -64,7 +89,7 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
  }
  
  /// The endpoints that would mutate a YouTube account.
-@@ -177,10 +202,21 @@
+@@ -185,10 +203,21 @@ impl InnerTube {
          let player_script = std::fs::read(player_script_file())
              .ok()
              .and_then(|b| serde_json::from_slice(&b).ok());
@@ -86,88 +111,10 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
          }
      }
  
-@@ -241,6 +277,53 @@
-         read_json(resp, endpoint).await
-     }
- 
-+    /// Calls the player as YouTube's public visionOS client, without
-+    /// cookies or credentials. This is a fallback for anonymous TV/WEB
-+    /// responses which omit all usable video formats.
-+    async fn player_visionos_with(
-+        &self,
-+        video_id: &str,
-+        cpn: &str,
-+        script: &PlayerScript,
-+    ) -> Result<Value> {
-+        let mut body = player_request(
-+            video_id,
-+            cpn,
-+            script,
-+            &format!("https://www.youtube.com/watch?v={video_id}"),
-+        );
-+        body["context"] = json!({
-+            "client": {
-+                "clientName": VISIONOS_CLIENT_NAME,
-+                "clientVersion": VISIONOS_CLIENT_VERSION,
-+                "deviceMake": "Apple",
-+                "deviceModel": "RealityDevice17,1",
-+                "userAgent": VISIONOS_USER_AGENT,
-+                "osName": "visionOS",
-+                "osVersion": "26.5.23O471",
-+                "hl": "en",
-+            },
-+        });
-+        let resp = self
-+            .http
-+            .post(format!(
-+                "{}/youtubei/v1/player?prettyPrint=false",
-+                self.base
-+            ))
-+            .header(reqwest::header::USER_AGENT, VISIONOS_USER_AGENT)
-+            .header(reqwest::header::ORIGIN, "https://www.youtube.com")
-+            .header(
-+                reqwest::header::REFERER,
-+                format!("https://www.youtube.com/watch?v={video_id}"),
-+            )
-+            .header("X-Youtube-Client-Name", VISIONOS_CLIENT_ID)
-+            .header("X-Youtube-Client-Version", VISIONOS_CLIENT_VERSION)
-+            .json(&body)
-+            .send()
-+            .await?;
-+        read_json(resp, "player").await
-+    }
-+
-     /// Searches: the TV client's results for the user, with the web client's
-     /// details (see [`crate::search`]). `chip` is a chip's token from an
-     /// earlier page of the same query.
-@@ -715,59 +798,193 @@
-                 script = fresh;
+@@ -789,10 +818,132 @@ impl InnerTube {
+                 Ok(_) => tracing::debug!(video_id, "anonymous VISIONOS player returned no usable video formats"),
+                 Err(error) => tracing::debug!(video_id, error = %error, "anonymous VISIONOS player fallback failed"),
              }
-         }
--        // Try the public web client when the anonymous TV client gets a
--        // account-confirmation/bot wall. This sends no cookies or credentials;
--        // YouTube can still refuse the request.
--        if anonymous_account_wall(&resp) {
-+        // A response can say OK while containing no usable formats. Try
-+        // public clients in order before reporting that there are no streams.
-+        // None of these requests sends cookies or account credentials.
-+        if anonymous_account_wall(&resp) || !has_streams(&resp) {
-+            match self.player_with_client(video_id, &cpn, &script, SAMSUNG_TV).await {
-+                Ok(samsung) if has_streams(&samsung) => return Ok((samsung, script)),
-+                Ok(_) => tracing::debug!(video_id, "anonymous Samsung TV player returned no usable video formats"),
-+                Err(error) => tracing::debug!(video_id, error = %error, "anonymous Samsung TV player fallback failed"),
-+            }
-             match self.player_web_with(video_id, &cpn, &script).await {
-                 Ok(web) if has_streams(&web) => return Ok((web, script)),
--                Ok(_) => tracing::debug!(video_id, "anonymous WEB player returned no streams"),
-+                Ok(_) => tracing::debug!(video_id, "anonymous WEB player returned no usable video formats"),
-                 Err(error) => tracing::debug!(video_id, error = %error, "anonymous WEB player fallback failed"),
-             }
-+            match self.player_visionos_with(video_id, &cpn, &script).await {
-+                Ok(visionos) if has_streams(&visionos) => return Ok((visionos, script)),
-+                Ok(_) => tracing::debug!(video_id, "anonymous VISIONOS player returned no usable video formats"),
-+                Err(error) => tracing::debug!(video_id, error = %error, "anonymous VISIONOS player fallback failed"),
-+            }
 +            if self.botguard.is_some() {
 +                let visitor_data = resp
 +                    .pointer("/responseContext/visitorData")
@@ -197,7 +144,6 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
          Ok((resp, script))
      }
  
--    async fn player_web_with(
 +    async fn mint_web_po(
 +        &self,
 +        video_id: &str,
@@ -251,24 +197,12 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +    }
 +
 +    async fn player_web_attested(
-         &self,
-         video_id: &str,
-         cpn: &str,
-         script: &PlayerScript,
++        &self,
++        video_id: &str,
++        cpn: &str,
++        script: &PlayerScript,
 +        tokens: &WebPoTokens,
-     ) -> Result<Value> {
--        let body = json!({
--            "videoId": video_id,
--            "cpn": cpn,
--            "contentCheckOk": true,
--            "racyCheckOk": true,
--            "playbackContext": {
--                "contentPlaybackContext": {
--                    "html5Preference": "HTML5_PREF_WANTS",
--                    "lactMilliseconds": "-1",
--                    "referer": format!("https://www.youtube.com/watch?v={video_id}"),
--                    "signatureTimestamp": script.sts,
--                }
++    ) -> Result<Value> {
 +        let mut body = player_request(
 +            video_id,
 +            cpn,
@@ -282,8 +216,8 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +                "userAgent": WEB_PO_USER_AGENT,
 +                "visitorData": &tokens.visitor_data,
 +                "hl": "en",
-             },
-         });
++            },
++        });
 +        body["serviceIntegrityDimensions"] = json!({
 +            "poToken": tokens.content_po_token.as_deref(),
 +        });
@@ -307,113 +241,13 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +        read_json(response, "player").await
 +    }
 +
-+    async fn player_web_with(
-+        &self,
-+        video_id: &str,
-+        cpn: &str,
-+        script: &PlayerScript,
-+    ) -> Result<Value> {
-+        let body = player_request(
-+            video_id,
-+            cpn,
-+            script,
-+            &format!("https://www.youtube.com/watch?v={video_id}"),
-+        );
-         self.call_web("player", body).await
-     }
- 
-     async fn player_with(&self, video_id: &str, cpn: &str, script: &PlayerScript) -> Result<Value> {
--        let body = json!({
--            "videoId": video_id,
--            "cpn": cpn,
--            "contentCheckOk": true,
--            "racyCheckOk": true,
--            "playbackContext": {
--                "contentPlaybackContext": {
--                    "html5Preference": "HTML5_PREF_WANTS",
--                    "lactMilliseconds": "-1",
--                    "referer": format!("https://www.youtube.com/tv#/watch?v={video_id}"),
--                    "signatureTimestamp": script.sts,
--                }
--            },
--        });
--        let body = with_tv_context(TV_DOWNGRADED, body);
--        self.send(TV_DOWNGRADED, "player", &body).await
-+        self.player_with_client(video_id, cpn, script, TV_DOWNGRADED)
-+            .await
-+    }
-+
-+    async fn player_with_client(
-+        &self,
-+        video_id: &str,
-+        cpn: &str,
-+        script: &PlayerScript,
-+        client: TvClient,
-+    ) -> Result<Value> {
-+        let body = player_request(
-+            video_id,
-+            cpn,
-+            script,
-+            &format!("https://www.youtube.com/tv#/watch?v={video_id}"),
-+        );
-+        let mut body = with_tv_context(client, body);
-+        if client.version == SAMSUNG_TV.version {
-+            body["context"]["client"]["deviceMake"] = json!("Samsung");
-+            body["context"]["client"]["deviceModel"] = json!("UKS9800");
-+            body["context"]["client"]["userAgent"] = json!(client.user_agent);
-+            body["context"]["client"]["osName"] = json!("Tizen");
-+            body["context"]["client"]["osVersion"] = json!("2.4.0");
-+        }
-+        self.send(client, "player", &body).await
-     }
- 
-     /// Downloads a player script (2.5 MB), for the challenge solver.
-@@ -878,10 +1095,105 @@
+     async fn player_web_with(
+         &self,
+         video_id: &str,
+@@ -983,6 +1134,69 @@ fn player_request(video_id: &str, cpn: &str, script: &PlayerScript, referer: &st
+     })
  }
  
- fn has_streams(response: &Value) -> bool {
--    response
--        .pointer("/streamingData")
--        .and_then(Value::as_object)
--        .is_some_and(|data| !data.is_empty())
-+    let data = response.get("streamingData");
-+    ["adaptiveFormats", "formats"].into_iter().any(|field| {
-+        data.and_then(|data| data.get(field))
-+            .and_then(Value::as_array)
-+            .is_some_and(|formats| {
-+                formats.iter().any(|format| {
-+                    format
-+                        .get("mimeType")
-+                        .and_then(Value::as_str)
-+                        .is_some_and(|mime| mime.starts_with("video/"))
-+                        && ["url", "signatureCipher", "cipher"].iter().any(|field| {
-+                            format
-+                                .get(*field)
-+                                .and_then(Value::as_str)
-+                                .is_some_and(|value| !value.is_empty())
-+                        })
-+                })
-+            })
-+    })
-+}
-+
-+fn player_request(video_id: &str, cpn: &str, script: &PlayerScript, referer: &str) -> Value {
-+    json!({
-+        "videoId": video_id,
-+        "cpn": cpn,
-+        "contentCheckOk": true,
-+        "racyCheckOk": true,
-+        "playbackContext": {
-+            "contentPlaybackContext": {
-+                "html5Preference": "HTML5_PREF_WANTS",
-+                "lactMilliseconds": "-1",
-+                "referer": referer,
-+                "signatureTimestamp": script.sts,
-+            }
-+        },
-+    })
-+}
-+
 +/// Adds the session-bound token to the direct formats YouTube returned. The
 +/// format parser later solves the URL signature and `n` challenge while
 +/// preserving this parameter.
@@ -475,37 +309,15 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +        .finish();
 +    url.set_query(Some(&query));
 +    Some(url.into())
- }
- 
++}
++
  /// `body` with the context of a request from this TV app.
-@@ -963,4 +1275,90 @@
-             }
+ fn with_tv_context(client: TvClient, mut body: Value) -> Value {
+     if !body.is_object() {
+@@ -1086,4 +1300,66 @@ mod tests {
+             }] }
          })));
      }
-+
-+    #[test]
-+    fn stream_fallback_requires_a_usable_video_format() {
-+        assert!(!has_streams(&json!({
-+            "streamingData": { "expiresInSeconds": "3600" }
-+        })));
-+        assert!(!has_streams(&json!({
-+            "streamingData": { "adaptiveFormats": [{
-+                "mimeType": "audio/webm; codecs=\"opus\"",
-+                "url": "https://example.test/audio"
-+            }] }
-+        })));
-+        assert!(!has_streams(&json!({
-+            "streamingData": { "adaptiveFormats": [{
-+                "mimeType": "video/mp4; codecs=\"avc1.640028\""
-+            }] }
-+        })));
-+        assert!(has_streams(&json!({
-+            "streamingData": { "adaptiveFormats": [{
-+                "mimeType": "video/mp4; codecs=\"avc1.640028\"",
-+                "signatureCipher": "url=https%3A%2F%2Fexample.test%2Fvideo&s=abc"
-+            }] }
-+        })));
-+    }
 +
 +    #[test]
 +    fn session_po_token_is_attached_to_direct_and_cipher_urls() {
@@ -569,32 +381,3 @@ diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
 +        );
 +    }
  }
-diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
---- a/crates/yt-app/src/playback.rs
-+++ b/crates/yt-app/src/playback.rs
-@@ -305,12 +305,7 @@
-         }
-         Unplayable::SignIn => {
-             tracing::warn!(video_id = id, reason = %reason, "YouTube refused anonymous playback");
--            failed(
--                &format!(
--                    "{reason}\n\nPrivacy Edition is local-only and does not sign in to YouTube. YouTube did not provide an anonymous stream for this video."
--                ),
--                None,
--            )
-+            failed("YouTube did not provide a public stream for this video.", None)
-         }
-         Unplayable::MembersOnly => {
-             let url = match channel_id {
-diff --git a/crates/yt-app/src/tracker.rs b/crates/yt-app/src/tracker.rs
---- a/crates/yt-app/src/tracker.rs
-+++ b/crates/yt-app/src/tracker.rs
-@@ -37,7 +37,7 @@
-             youtube,
-             active: RefCell::new(None),
-             origin: Instant::now(),
--            enabled: std::cell::Cell::new(true),
-+            enabled: std::cell::Cell::new(false),
-         })
-     }
- 
