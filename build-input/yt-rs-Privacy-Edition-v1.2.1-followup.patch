@@ -3676,3 +3676,17 @@ diff --git a/crates/yt-core/examples/call_raw.rs b/crates/yt-core/examples/call_
      let resp = if std::env::var_os("WEB").is_some() {
          youtube.call_web(&endpoint, body).await?
      } else {
+diff --git a/crates/yt-app/src/plugins/hooks.rs b/crates/yt-app/src/plugins/hooks.rs
+--- a/crates/yt-app/src/plugins/hooks.rs
++++ b/crates/yt-app/src/plugins/hooks.rs
+@@ -381,6 +381,7 @@
+         names.sort_unstable();
+         names.dedup();
+         assert_eq!(names.len(), count, "two exported functions share a name");
+-        assert!(count > 200, "only {count} functions are exported");
+-    }
+-}
++        // OAuth and account-only exports are intentionally absent in Privacy Edition.
++        assert!(count > 80, "only {count} functions are exported");
++    }
++}
