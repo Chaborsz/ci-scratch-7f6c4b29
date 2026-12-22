@@ -2,7 +2,7 @@ diff --git a/crates/innertube-js/src/native.rs b/crates/innertube-js/src/native.
 index 8ca53b1..c779d4b 100644
 --- a/crates/innertube-js/src/native.rs
 +++ b/crates/innertube-js/src/native.rs
-@@ -173,34 +173,74 @@ pub(crate) fn solve_resident(
+@@ -173,34 +173,75 @@ pub(crate) fn solve_resident(
      resident::solve(key, Box::new(move || prepare(&owned)), challenges)
  }
  
@@ -63,15 +63,16 @@ index 8ca53b1..c779d4b 100644
 +                    AssignmentTarget::AssignmentTargetIdentifier(identifier)
 +                        if identifier.name.as_str() == url_name
 +                );
-+                if assigns_url
-+                    && let Expression::NewExpression(new) = &assignment.right
-+                    && matches!(
-+                        &new.callee,
-+                        Expression::StaticMemberExpression(_)
-+                            | Expression::ComputedMemberExpression(_)
-+                    )
-+                {
-+                    has_url_constructor = true;
++                if assigns_url {
++                    if let Expression::NewExpression(new) = &assignment.right {
++                        if matches!(
++                            &new.callee,
++                            Expression::StaticMemberExpression(_)
++                                | Expression::ComputedMemberExpression(_)
++                        ) {
++                            has_url_constructor = true;
++                        }
++                    }
 +                }
              }
 +            Expression::CallExpression(call) => {
@@ -103,7 +104,7 @@ index 8ca53b1..c779d4b 100644
  }
  
  /// Every `(name, body)` a top-level statement introduces for a non-async function.
-@@ -209,17 +249,17 @@ fn has_marker(body: &FunctionBody) -> bool {
+@@ -209,17 +250,17 @@ fn has_marker(body: &FunctionBody) -> bool {
  /// `var pad=1,SIGN=function(u){…};`. ejs's `extract` pushes every declarator into its
  /// candidate list, so we do too. Taking only the first would bind the wrong name or miss
  /// the signing function.
@@ -125,7 +126,7 @@ index 8ca53b1..c779d4b 100644
                      .unwrap_or_default(),
                  _ => vec![],
              },
-@@ -230,7 +270,7 @@ fn candidates<'a>(st: &'a Statement<'a>, src: &'a str) -> Vec<(&'a str, &'a Func
+@@ -230,7 +271,7 @@ fn candidates<'a>(st: &'a Statement<'a>, src: &'a str) -> Vec<(&'a str, &'a Func
              .iter()
              .filter_map(|d| match &d.init {
                  Some(Expression::FunctionExpression(f)) => {
@@ -134,7 +135,7 @@ index 8ca53b1..c779d4b 100644
                  }
                  _ => None,
              })
-@@ -316,8 +356,8 @@ pub(crate) fn prepare(player_js: &str) -> Option<String> {
+@@ -316,8 +357,8 @@ pub(crate) fn prepare(player_js: &str) -> Option<String> {
      let mut ident: Option<&str> = None;
      let mut matches = 0usize;
      for st in body.statements.iter() {
@@ -145,7 +146,7 @@ index 8ca53b1..c779d4b 100644
                  matches += 1;
                  ident = Some(name);
              }
-@@ -359,7 +399,7 @@ mod tests {
+@@ -359,7 +400,7 @@ mod tests {
  var decoy1=function(a){var D=new g.U(a);D.get("alr")||D.set("alr","yes");return D};
  mR=async function(a){var H=new g.U(a);H.set("alr","yes");return H};
  Klass=function(){};Klass.prototype.go=function(){this.Zq.set("alr","yes")};
@@ -154,7 +155,7 @@ index 8ca53b1..c779d4b 100644
  sideEffect();
  })(_yt_player);"#;
  
-@@ -385,7 +425,7 @@ sideEffect();
+@@ -385,7 +426,7 @@ sideEffect();
      #[test]
      fn the_signing_declarator_is_bound_in_a_multi_declarator_var() {
          let src = r#"var _yt_player={};(function(g){var window=this;
