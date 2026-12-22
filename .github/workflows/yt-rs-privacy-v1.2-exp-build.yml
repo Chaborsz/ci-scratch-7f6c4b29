@@ -85,6 +85,14 @@ jobs:
           cargo test -p yt-core -p yt-app
           cargo build --release
 
+      - name: Probe anonymous playback for reported video
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          cd "$workspace/upstream"
+          cargo run --release -p yt-core --example streams -- QKYSqU_6Q0k
+
       - name: Assemble and verify portable ZIP
         run: |
           set -euo pipefail
@@ -179,7 +187,7 @@ jobs:
           Upstream: shinyvision/yt-rs v1.1.0
           Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
           Privacy follow-up patch SHA-256:
-          7808b9dffe4fcca990f18b3c36612960e0ec95307cfb9271177d9da1470817c2
+          41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9
 
           Account isolation
           -----------------
@@ -256,7 +264,7 @@ jobs:
             printf 'yt-rs Privacy Edition v1.2.3 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
-            printf 'Follow-up patch SHA-256: 7808b9dffe4fcca990f18b3c36612960e0ec95307cfb9271177d9da1470817c2\n'
+            printf 'Follow-up patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Result: PASS\n'
