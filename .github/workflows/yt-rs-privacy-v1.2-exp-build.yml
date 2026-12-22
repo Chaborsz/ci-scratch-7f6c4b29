@@ -42,6 +42,13 @@ jobs:
           ref: d8315b6ce9e4e6d187e28bbc04542eaea0b4296b
           path: botguard
 
+      - name: Checkout pinned Rust SABR/UMP implementation for playback probe
+        uses: actions/checkout@v4
+        with:
+          repository: moderntube/innertube-rs
+          ref: 40a419174d39b78838e739107b0a29d12bf1b494
+          path: sabr-probe
+
       - name: Build portable BotGuard helper
         shell: pwsh
         run: |
@@ -110,24 +117,60 @@ jobs:
           cargo test -p yt-core -p yt-app
           cargo build --release
 
-      - name: Probe anonymous playback for reported video
+      - name: Probe anonymous direct-stream lookup
         continue-on-error: true
         run: |
-          set -euo pipefail
+          set -uo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           mkdir -p "$workspace/botguard-probe-cache"
           export YT_RS_BOTGUARD_EXE="$(cygpath -w "$workspace/botguard/target/x86_64-pc-windows-msvc/release/rustypipe-botguard.exe")"
           export YT_RS_BOTGUARD_SNAPSHOT="$(cygpath -w "$workspace/botguard-probe-cache/bg_snapshot.bin")"
           cd "$workspace/upstream"
-          probe_log="$workspace/playback-probe.txt"
+          probe_log="$workspace/direct-playback-probe.txt"
           if cargo run --release -p yt-core --example streams -- QKYSqU_6Q0k > "$probe_log" 2>&1; then
-            printf 'Result: PASS\n' >> "$probe_log"
+            if grep -Eq '^QKYSqU_6Q0k: found in' "$probe_log" && grep -Eq 'video: 2[0-9][0-9], [1-9][0-9]* bytes' "$probe_log"; then
+              printf 'Direct-stream result: PASS (video bytes received)\n' >> "$probe_log"
+            else
+              printf 'Direct-stream result: FAIL (command exited successfully but no playable video bytes were proven)\n' >> "$probe_log"
+              cat "$probe_log"
+              exit 1
+            fi
           else
             status=$?
-            printf 'Result: FAIL (exit %s)\n' "$status" >> "$probe_log"
+            printf 'Direct-stream result: FAIL (exit %s)\n' "$status" >> "$probe_log"
             cat "$probe_log"
             exit "$status"
           fi
+          cat "$probe_log"
+
+      - name: Probe anonymous SABR/UMP playback path
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          cd "$workspace/sabr-probe"
+          probe_log="$workspace/sabr-playback-probe.txt"
+          output_dir="$workspace/sabr-probe-output"
+          if cargo run --release -p innertube-cli -- vod QKYSqU_6Q0k "$output_dir" > "$probe_log" 2>&1; then
+            if grep -Eq 'video open: [1-9][0-9]* pieces' "$probe_log" && grep -Eq 'audio open: [1-9][0-9]* pieces' "$probe_log"; then
+              printf 'SABR/UMP result: PASS (video and audio media pieces received)\n' >> "$probe_log"
+            else
+              printf 'SABR/UMP result: FAIL (command exited successfully but video/audio media bytes were not proven)\n' >> "$probe_log"
+              cat "$probe_log"
+              exit 1
+            fi
+          else
+            status=$?
+            printf 'SABR/UMP result: FAIL (exit %s)\n' "$status" >> "$probe_log"
+            cat "$probe_log"
+            exit "$status"
+          fi
+          {
+            printf 'yt-rs direct-stream probe\n'
+            cat "$workspace/direct-playback-probe.txt"
+            printf '\nReference Rust SABR/UMP probe (not yet integrated into yt-rs)\n'
+            cat "$probe_log"
+          } > "$workspace/playback-probe.txt"
           cat "$probe_log"
 
       - name: Assemble and verify portable ZIP
