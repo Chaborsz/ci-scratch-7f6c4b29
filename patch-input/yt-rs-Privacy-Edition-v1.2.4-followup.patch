@@ -43,7 +43,7 @@ index 210fe3c..a340471 100644
      }
  
 diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
-index c86cfaa..833b6e8 100644
+index c86cfaa..38f8618 100644
 --- a/crates/yt-core/src/innertube.rs
 +++ b/crates/yt-core/src/innertube.rs
 @@ -2,10 +2,12 @@
@@ -260,7 +260,7 @@ index c86cfaa..833b6e8 100644
 +            continue;
 +        };
 +        for format in formats {
-+            if let Some(url) = format.get_mut("url").and_then(Value::as_str).map(str::to_owned)
++            if let Some(url) = format.get("url").and_then(Value::as_str).map(str::to_owned)
 +                && let Some(url) = with_session_po_token(&url, po_token)
 +            {
 +                format["url"] = Value::String(url);
