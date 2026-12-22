@@ -70,7 +70,7 @@ jobs:
           git -C "$workspace/upstream" apply "$patch"
 
           followup="$workspace/build-input/yt-rs-Privacy-Edition-v1.2.1-followup.patch"
-          expected_followup_sha="6834772e367bcb959d75ad28feced5fc8b519582846e8556fe0f5b900f65f45f"
+          expected_followup_sha="edf68883c55e5068b00a71841f3063882821c7fb799212c4540dfd50694497c4"
           # Windows checkout may normalize text patches to CRLF; hash and apply canonical LF bytes.
           tr -d "\r" < "$followup" > "$followup.lf"
           mv "$followup.lf" "$followup"
@@ -178,7 +178,7 @@ jobs:
           Upstream: shinyvision/yt-rs v1.1.0
           Commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc
           Privacy follow-up patch SHA-256:
-          6834772e367bcb959d75ad28feced5fc8b519582846e8556fe0f5b900f65f45f
+          edf68883c55e5068b00a71841f3063882821c7fb799212c4540dfd50694497c4
 
           Account isolation
           -----------------
@@ -255,7 +255,7 @@ jobs:
             printf 'yt-rs Privacy Edition v1.2.2 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
-            printf 'Follow-up patch SHA-256: 6834772e367bcb959d75ad28feced5fc8b519582846e8556fe0f5b900f65f45f\n'
+            printf 'Follow-up patch SHA-256: edf68883c55e5068b00a71841f3063882821c7fb799212c4540dfd50694497c4\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Result: PASS\n'
