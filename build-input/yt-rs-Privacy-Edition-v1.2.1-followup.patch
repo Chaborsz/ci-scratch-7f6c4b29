@@ -3484,3 +3484,85 @@ diff --git a/crates/yt-core/examples/live_chat.rs b/crates/yt-core/examples/live
      let mut token = live_chat::token(&channel, &video, view);
      let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
      for n in 0..pages {
+diff --git a/crates/yt-core/examples/playlists.rs b/crates/yt-core/examples/playlists.rs
+--- a/crates/yt-core/examples/playlists.rs
++++ b/crates/yt-core/examples/playlists.rs
+@@ -1,33 +1,13 @@
+-//! Prints the user's playlists, a playlist's page and the save options for
+-//! a video: `cargo run -p yt-core --example playlists -- [playlist ID]
+-//! [video ID]`. Only reads.
++//! Prints a public playlist page. Run with: `cargo run -p yt-core --example playlists -- [playlist ID]`.
+ 
+-use std::sync::Arc;
+-
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ 
+ #[tokio::main]
+ async fn main() -> yt_core::Result<()> {
+     let mut args = std::env::args().skip(1);
+-    let playlist_id = args.next().unwrap_or_else(|| "WL".into());
+-    let video_id = args.next().unwrap_or_else(|| "dQw4w9WgXcQ".into());
++    let playlist_id = args.next().expect("a public playlist ID");
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let api = InnerTube::new(http, session);
+-    for p in api.playlists().await? {
+-        println!(
+-            "{} | {} | {:?} | {:?} | picture {}",
+-            p.id,
+-            p.title,
+-            p.count,
+-            p.details,
+-            p.thumbnail.is_some()
+-        );
+-    }
++    let api = InnerTube::new(http);
+     let page = api.playlist(&playlist_id).await?;
+     println!(
+         "\n{} ({}): owner {:?}, {:?}, {:?}, {:?}, editable {}, {} videos here, more {}",
+@@ -56,12 +36,5 @@
+             more.continuation.is_some()
+         );
+     }
+-    println!("\nsave {video_id} to:");
+-    for o in api.save_options(&video_id).await? {
+-        println!(
+-            "   {} | {} | {:?} | holds it: {}",
+-            o.playlist_id, o.title, o.privacy, o.contains
+-        );
+-    }
+     Ok(())
+ }
+diff --git a/crates/yt-core/examples/search.rs b/crates/yt-core/examples/search.rs
+--- a/crates/yt-core/examples/search.rs
++++ b/crates/yt-core/examples/search.rs
+@@ -1,10 +1,6 @@
+-//! Searches with the saved sign-in and prints what came back:
+-//! `cargo run -p yt-core --example search -- "query"`. Signed-in searches go
+-//! into the account's search history, as on youtube.com.
++//! Searches anonymously and prints what came back.
++//! Run with cargo run -p yt-core --example search -- "query".
+ 
+-use std::sync::Arc;
+-
+-use yt_core::auth::{OAuth, Session};
+ use yt_core::innertube::InnerTube;
+ use yt_core::search::{Feature, Kind, SearchFilters, SearchItem, SearchPage, Sort, UploadDate};
+ 
+@@ -45,11 +41,7 @@
+ async fn main() -> yt_core::Result<()> {
+     let query = std::env::args().nth(1).unwrap_or_else(|| "hello".into());
+     let http = yt_core::http_client();
+-    let session = Arc::new(Session::load(
+-        OAuth::new(http.clone()),
+-        yt_core::paths::token_file(),
+-    ));
+-    let api = InnerTube::new(http, session);
++    let api = InnerTube::new(http);
+ 
+     let page = api.search(&query, &SearchFilters::default(), None).await?;
+     show("all", &page);
