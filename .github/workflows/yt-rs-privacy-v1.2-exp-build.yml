@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.6 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.7 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v126-exp-windows
+  group: ytrs-privacy-v127-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -48,6 +48,34 @@ jobs:
           repository: moderntube/innertube-rs
           ref: 40a419174d39b78838e739107b0a29d12bf1b494
           path: sabr-probe
+
+      - name: Vendor yt-dlp ejs 0.9.0 n-sig solver
+        shell: pwsh
+        run: |
+          $vendor = Join-Path $env:GITHUB_WORKSPACE "sabr-probe\crates\innertube-js\vendor"
+          $downloadDir = Join-Path $env:RUNNER_TEMP "yt-dlp-ejs-0.9.0"
+          New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
+          $assets = @(
+            @{
+              Name = "yt.solver.core.js"
+              Sha256 = "e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4"
+            },
+            @{
+              Name = "yt.solver.lib.js"
+              Sha256 = "4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87"
+            }
+          )
+          foreach ($asset in $assets) {
+            $file = Join-Path $downloadDir $asset.Name
+            $uri = "https://github.com/yt-dlp/ejs/releases/download/0.9.0/$($asset.Name)"
+            Invoke-WebRequest -Uri $uri -OutFile $file
+            $actual = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $asset.Sha256) {
+              throw "yt-dlp ejs 0.9.0 asset hash mismatch for $($asset.Name): $actual"
+            }
+            Copy-Item -Path $file -Destination (Join-Path $vendor $asset.Name) -Force
+            Write-Host "$($asset.Name): SHA-256 verified"
+          }
 
       - name: Build portable BotGuard helper
         shell: pwsh
@@ -231,7 +259,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -290,7 +318,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.6 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.7 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -309,9 +337,14 @@ jobs:
           Playback first tries public direct formats and anonymous BotGuard proof-of-origin.
           If those do not yield a usable stream, it uses the pinned Rust SABR/UMP client
           and passes video and audio segments into libmpv through ytstream callbacks.
-          The Rust n-sig matcher follows YouTube.js's current structural match for the
-          URL and signature arguments. If SABR still fails, the app displays the resolver
-          error; BotGuard helper errors include a short local stderr detail, not token output.
+          The Rust n-sig parser remains a fast path. The vendored yt-dlp ejs fallback is
+          upgraded to 0.9.0, which adds current obfuscated string-pool extraction and keeps
+          required prototype-helper initialization calls. Its two JavaScript bundles are
+          pinned by SHA-256 in the build workflow. This targets the observed empty
+          "no solutions" failure; YouTube playback still depends on the player format and
+          whether YouTube serves anonymous streams to your network. If SABR still fails,
+          the app displays the resolver error; BotGuard helper errors include a short local
+          stderr detail, not token output.
           No Google account login, credentials, or account cookies are used. The SABR
           client may keep public consent state in memory; it is not saved. BotGuard
           snapshots and the n-sig cache stay under portable-data\cache.
@@ -340,7 +373,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.6 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.7 EXP — focused source audit
 
           Base
           ----
@@ -356,6 +389,10 @@ jobs:
           bf504ce3f857625053a5728fa1f5702f043ec6809c0a4fc8b916e5becacf70c4
           v1.2.6 n-sig matcher patch SHA-256:
           4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc
+          yt-dlp ejs 0.9.0 core SHA-256:
+          e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4
+          yt-dlp ejs 0.9.0 lib SHA-256:
+          4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87
 
           Account isolation
           -----------------
@@ -380,10 +417,14 @@ jobs:
           public consent state in memory only. YouTube can still refuse the client or IP.
           Playback-Probe.txt records CI network results separately from app compilation;
           headless CI does not prove playback through GTK/libmpv on the user's network.
-          The n-sig native path now uses the current YouTube.js match conditions (defaulted
-          signature parameters plus URL construction and the integrity marker), reducing
-          false matches from older player layouts. This change is covered by the
-          innertube-js unit tests and the same anonymous VOD probe used by CI.
+          The v1.2.6 native parser patch remains as a fast path. The previous bundled
+          ejs 0.8.0 fallback did not inspect obfuscated string pools and could generate an
+          empty solver list, producing the observed "solver threw: no solutions:" error.
+          v1.2.7 replaces both bundled ejs assets with the official yt-dlp ejs 0.9.0
+          release. That release adds string-pool solver extraction and preserves calls that
+          initialize player prototype helpers. GitHub Actions verifies both release asset
+          hashes before compiling. Existing innertube-js tests and yt-core/yt-app tests
+          still run; runner network refusals do not prove end-user playback.
 
           Thumbnails
           ----------
@@ -441,7 +482,7 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.6 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.7 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
@@ -449,6 +490,8 @@ jobs:
             printf 'v1.2.5 patch SHA-256: 356afe55ac025b9af35ae9fa9359e47ee80b133964b1440874cad498d89d37cc\n'
             printf 'v1.2.6 playback patch SHA-256: bf504ce3f857625053a5728fa1f5702f043ec6809c0a4fc8b916e5becacf70c4\n'
             printf 'v1.2.6 n-sig matcher patch SHA-256: 4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc\n'
+            printf 'yt-dlp ejs 0.9.0 core SHA-256: e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4\n'
+            printf 'yt-dlp ejs 0.9.0 lib SHA-256: 4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
@@ -468,9 +511,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.6-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30
