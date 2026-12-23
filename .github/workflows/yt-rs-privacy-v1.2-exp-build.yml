@@ -221,7 +221,7 @@ jobs:
           git -C "$workspace/upstream" apply "$botguard_cwd"
 
           playback_local="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.10-local-playback.patch"
-          expected_playback_local_sha="3f18e33a01fc633f7d81b56aa5c76cdb14c6d874aa44ce9578aa44a7e7dca186"
+          expected_playback_local_sha="c8fbe9dbe21af2d44630ee56c49bd8518c2d5f6f25af6d0cfb2f89e95f66a1c0"
           tr -d "\\r" < "$playback_local" > "$playback_local.lf"
           mv "$playback_local.lf" "$playback_local"
           echo "$expected_playback_local_sha  $playback_local" | sha256sum -c -
@@ -503,7 +503,7 @@ jobs:
           v1.2.9 BotGuard stage-context patch SHA-256:
           41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef
           v1.2.10 local playback gate patch SHA-256:
-          3f18e33a01fc633f7d81b56aa5c76cdb14c6d874aa44ce9578aa44a7e7dca186
+          c8fbe9dbe21af2d44630ee56c49bd8518c2d5f6f25af6d0cfb2f89e95f66a1c0
           v1.2.10 SponsorBlock event-state patch SHA-256:
           37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3
 
@@ -621,7 +621,7 @@ jobs:
             printf 'v1.2.8 BotGuard launch-directory patch SHA-256: d2126857506173b84b9d7883f175c60de0f4e43510f37f1074a5965dbe162d5c\n'
             printf 'v1.2.9 structuredClone fallback patch SHA-256: 3d7f47610ba79ec62f28ac0180c926060ffd91f343307dad6ab5d05389c02726\n'
             printf 'v1.2.9 BotGuard stage-context patch SHA-256: 41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef\n'
-            printf 'v1.2.10 local playback gate patch SHA-256: 3f18e33a01fc633f7d81b56aa5c76cdb14c6d874aa44ce9578aa44a7e7dca186\n'
+            printf 'v1.2.10 local playback gate patch SHA-256: c8fbe9dbe21af2d44630ee56c49bd8518c2d5f6f25af6d0cfb2f89e95f66a1c0\n'
             printf 'v1.2.10 SponsorBlock event-state patch SHA-256: 37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
