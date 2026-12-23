@@ -1,0 +1,29 @@
+diff --git a/crates/innertube/src/bootstrap.rs b/crates/innertube/src/bootstrap.rs
+--- a/crates/innertube/src/bootstrap.rs
++++ b/crates/innertube/src/bootstrap.rs
+@@ -551,7 +551,7 @@
+             // Minted only here: the SSR path never needs it. It uses the page attestation
+             // resolved above; without it the mint takes the `/att/get` fallback (POT-003).
+             let posted_pot = match session_pot {
+-                Some(p) => p.get_po_token(visitor_data, bg_challenge.as_ref()).await.ok(),
++                Some(p) => Some(p.get_po_token(visitor_data, bg_challenge.as_ref()).await?),
+                 None => None,
+             };
+             // On an SPA navigation the reference client POSTs get_watch (IT-006).
+diff --git a/crates/innertube/src/client/player_request.rs b/crates/innertube/src/client/player_request.rs
+--- a/crates/innertube/src/client/player_request.rs
++++ b/crates/innertube/src/client/player_request.rs
+@@ -489,6 +489,13 @@
+         assert_eq!(client["rolloutToken"], "CMeWguPc");
+     }
+ 
++    #[test]
++    fn player_body_carries_the_po_token_as_service_integrity_dimensions() {
++        let opts = PlayerOptions { po_token: Some("probe-pot-token"), ..Default::default() };
++        let body = player_request_body("abc", &ClientConfig::web(), &opts);
++        assert_eq!(body["serviceIntegrityDimensions"]["poToken"], "probe-pot-token");
++    }
++
+     /// A page with no experiment fields sends no `configInfo` object at all.
+     #[test]
+     fn player_body_omits_the_block_entirely_when_absent() {

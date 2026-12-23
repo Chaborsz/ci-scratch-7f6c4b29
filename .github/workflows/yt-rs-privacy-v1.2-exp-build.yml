@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.11 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.12 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v1211-exp-windows
+  group: ytrs-privacy-v1212-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -292,6 +292,18 @@ jobs:
           git -C "$workspace/sabr-probe" apply --check "$ssr_playability"
           git -C "$workspace/sabr-probe" apply "$ssr_playability"
 
+          po_token_patch="$workspace/patch-input/innertube-rs-v1.2.12-po-token-propagation.patch"
+          expected_po_token_patch_sha="73aeb5a9c4ccaef6f47039dae4ff0d6e3b11327b3dd26ebe9137b8308be8b4cf"
+          tr -d "\\r" < "$po_token_patch" > "$po_token_patch.lf"
+          mv "$po_token_patch.lf" "$po_token_patch"
+          echo "$expected_po_token_patch_sha  $po_token_patch" | sha256sum -c -
+          # Keep the PO-token field explicit and never fall through to an un-attested POST on provider failure.
+          bootstrap_rs="$workspace/sabr-probe/crates/innertube/src/bootstrap.rs"
+          player_request_rs="$workspace/sabr-probe/crates/innertube/src/client/player_request.rs"
+          sed -i 's/\r$//' "$bootstrap_rs" "$player_request_rs"
+          git -C "$workspace/sabr-probe" apply --check "$po_token_patch"
+          git -C "$workspace/sabr-probe" apply "$po_token_patch"
+
           rustc --version
           cargo --version
           cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube-js
@@ -332,6 +344,7 @@ jobs:
           set -uo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           cd "$workspace/sabr-probe"
+          export RUST_LOG=debug
           probe_log="$workspace/sabr-playback-probe.txt"
           output_dir="$workspace/sabr-probe-output"
           if cargo run --release -p innertube-cli -- vod QKYSqU_6Q0k "$output_dir" > "$probe_log" 2>&1; then
@@ -384,7 +397,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -443,7 +456,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.11 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.12 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -487,6 +500,13 @@ jobs:
           whose playability status is not OK, so bootstrap continues to the anonymous
           PO-token player POST. A regression test covers that blocked SSR case. The CI
           playback probe must still show media bytes before this is considered a fix.
+          The v1.2.11 CI probe still returned LOGIN_REQUIRED from the player response path.
+          The previous bootstrap also converted PO-token provider errors to `None` with
+          `.ok()` and could then send an un-attested POST. v1.2.12 propagates provider
+          errors instead. A new request-body regression test checks that a supplied token
+          is serialized at `serviceIntegrityDimensions.poToken`, and the Windows SABR
+          probe runs with debug-level provider logging. This clarifies provider failure
+          versus a server refusal; a valid anonymous token can still be refused by YouTube.
           No Google account login, credentials, or account cookies are used. The SABR
           client may keep public consent state in memory; it is not saved. BotGuard
           snapshots and the n-sig cache stay under portable-data\cache.
@@ -515,7 +535,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.11 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.12 EXP — focused source audit
 
           Base
           ----
@@ -554,6 +574,8 @@ jobs:
           37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3
           v1.2.11 SSR playability fallback patch SHA-256:
           50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1
+          v1.2.12 PO-token propagation patch SHA-256:
+          73aeb5a9c4ccaef6f47039dae4ff0d6e3b11327b3dd26ebe9137b8308be8b4cf
 
           Account isolation
           -----------------
@@ -608,8 +630,13 @@ jobs:
           `streamingData`, then bootstrap returned before its page-bound PO-token player
           POST. v1.2.11 makes `from_watch_html()` return no SSR response unless playability
           is OK. Existing bootstrap then attempts the anonymous attested player POST.
-          A regression test proves the blocked SSR response is rejected; only the SABR
-          playback probe can verify whether YouTube returns actual media.
+          A regression test proves the blocked SSR response is rejected; the SABR probe remains the media proof.
+          The v1.2.11 CI probe still returned LOGIN_REQUIRED from the player response path.
+          v1.2.12 removes the `.ok()` that discarded PO-token provider failures and could
+          send `player()` without `serviceIntegrityDimensions.poToken`. Provider errors
+          now stop bootstrap with a typed pot-token error. An added request-body test
+          checks the token field, and the probe enables debug logging to expose the native
+          attestation phases without logging token contents.
 
           Thumbnails
           ----------
@@ -668,7 +695,7 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.11 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.12 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
@@ -687,9 +714,10 @@ jobs:
             printf 'v1.2.10 SABR no-media startup bound patch SHA-256: 858796222a5bfb58d2dae180b78628b8940b0fa00cac2de18bed208a8f444e0a\n'
             printf 'v1.2.10 SponsorBlock event-state patch SHA-256: 37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3\n'
             printf 'v1.2.11 SSR playability fallback patch SHA-256: 50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1\n'
+            printf 'v1.2.12 PO-token propagation patch SHA-256: 73aeb5a9c4ccaef6f47039dae4ff0d6e3b11327b3dd26ebe9137b8308be8b4cf\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p innertube; cargo test -p yt-core -p yt-app; cargo build --release\n'
-            printf 'v1.2.11 SSR fallback plus v1.2.10 playback, SABR, and SponsorBlock patches: applied and compiled\n'
+            printf 'v1.2.12 PO-token propagation plus v1.2.11 SSR and v1.2.10 playback/SABR patches: applied and compiled\n'
             printf 'Build/test/package result: PASS\n'
             printf 'Anonymous media result: see Playback-Probe.txt; CI network may be blocked\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
@@ -707,9 +735,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30
