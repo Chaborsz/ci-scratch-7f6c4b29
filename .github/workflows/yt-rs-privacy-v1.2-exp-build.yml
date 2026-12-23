@@ -168,6 +168,14 @@ jobs:
           git -C "$workspace/sabr-probe" apply --check "$nsig_patch"
           git -C "$workspace/sabr-probe" apply "$nsig_patch"
 
+          ejs_compat="$workspace/patch-input/innertube-rs-v1.2.7-ejs-compat.patch"
+          expected_ejs_compat_sha="c5eb21edc441e7fdd9cb2fa67576455999382e74f0557ca46d22f4be500cda57"
+          tr -d "\\r" < "$ejs_compat" > "$ejs_compat.lf"
+          mv "$ejs_compat.lf" "$ejs_compat"
+          echo "$expected_ejs_compat_sha  $ejs_compat" | sha256sum -c -
+          git -C "$workspace/sabr-probe" apply --check "$ejs_compat"
+          git -C "$workspace/sabr-probe" apply "$ejs_compat"
+
           rustc --version
           cargo --version
           cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube-js
@@ -339,10 +347,12 @@ jobs:
           and passes video and audio segments into libmpv through ytstream callbacks.
           The Rust n-sig parser remains a fast path. The vendored yt-dlp ejs fallback is
           upgraded to 0.9.0, which adds current obfuscated string-pool extraction and keeps
-          required prototype-helper initialization calls. Its two JavaScript bundles are
-          pinned by SHA-256 in the build workflow. This targets the observed empty
-          "no solutions" failure; YouTube playback still depends on the player format and
-          whether YouTube serves anonymous streams to your network. If SABR still fails,
+          required prototype-helper initialization calls. The 0.9.0 esbuild bundles
+          expose module namespaces, so the Rust harness unwraps `lib.lib` and
+          `jsc.default` before use. Both JavaScript bundles are pinned by SHA-256 in the
+          build workflow. This targets the observed empty "no solutions" failure; YouTube
+          playback still depends on the player format and whether YouTube serves anonymous
+          streams to your network. If SABR still fails,
           the app displays the resolver error; BotGuard helper errors include a short local
           stderr detail, not token output.
           No Google account login, credentials, or account cookies are used. The SABR
@@ -393,6 +403,8 @@ jobs:
           e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4
           yt-dlp ejs 0.9.0 lib SHA-256:
           4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87
+          v1.2.7 ejs namespace compatibility patch SHA-256:
+          c5eb21edc441e7fdd9cb2fa67576455999382e74f0557ca46d22f4be500cda57
 
           Account isolation
           -----------------
@@ -422,9 +434,11 @@ jobs:
           empty solver list, producing the observed "solver threw: no solutions:" error.
           v1.2.7 replaces both bundled ejs assets with the official yt-dlp ejs 0.9.0
           release. That release adds string-pool solver extraction and preserves calls that
-          initialize player prototype helpers. GitHub Actions verifies both release asset
-          hashes before compiling. Existing innertube-js tests and yt-core/yt-app tests
-          still run; runner network refusals do not prove end-user playback.
+          initialize player prototype helpers. Its esbuild IIFEs export CommonJS namespace
+          objects; the v1.2.7 compatibility patch unwraps `lib.lib` and `jsc.default`
+          for the Rust QuickJS harness. GitHub Actions verifies both release asset hashes
+          and the compatibility patch before compiling. Existing innertube-js tests and
+          yt-core/yt-app tests still run; runner network refusals do not prove end-user playback.
 
           Thumbnails
           ----------
@@ -492,6 +506,7 @@ jobs:
             printf 'v1.2.6 n-sig matcher patch SHA-256: 4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc\n'
             printf 'yt-dlp ejs 0.9.0 core SHA-256: e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4\n'
             printf 'yt-dlp ejs 0.9.0 lib SHA-256: 4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87\n'
+            printf 'v1.2.7 ejs namespace compatibility patch SHA-256: c5eb21edc441e7fdd9cb2fa67576455999382e74f0557ca46d22f4be500cda57\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
