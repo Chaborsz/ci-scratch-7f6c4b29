@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.9 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.10 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v129-exp-windows
+  group: ytrs-privacy-v1210-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -154,6 +154,11 @@ jobs:
           mkdir -p "$workspace/build-input/unpacked"
           unzip -tq "$archive"
           unzip -q "$archive" -d "$workspace/build-input/unpacked"
+          sponsor_patch="$workspace/patch-input/sponsorblock-v1.2.10-event-state.patch"
+          expected_sponsor_sha="a2ca180dc790178883a53f4286cae9ee013b1287370818faf79732ea3db32b11"
+          echo "$expected_sponsor_sha  $sponsor_patch" | sha256sum -c -
+          git -C "$workspace" apply --check "$sponsor_patch"
+          git -C "$workspace" apply "$sponsor_patch"
 
       - name: Apply Privacy Edition patch and compile
         run: |
@@ -211,6 +216,14 @@ jobs:
           echo "$expected_botguard_cwd_sha  $botguard_cwd" | sha256sum -c -
           git -C "$workspace/upstream" apply --check "$botguard_cwd"
           git -C "$workspace/upstream" apply "$botguard_cwd"
+
+          playback_local="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.10-local-playback.patch"
+          expected_playback_local_sha="3f18e33a01fc633f7d81b56aa5c76cdb14c6d874aa44ce9578aa44a7e7dca186"
+          tr -d "\\r" < "$playback_local" > "$playback_local.lf"
+          mv "$playback_local.lf" "$playback_local"
+          echo "$expected_playback_local_sha  $playback_local" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$playback_local"
+          git -C "$workspace/upstream" apply "$playback_local"
 
           nsig_patch="$workspace/patch-input/innertube-rs-v1.2.6-nsig.patch"
           expected_nsig_patch_sha="4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc"
@@ -335,7 +348,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -394,7 +407,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.9 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.10 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -417,6 +430,11 @@ jobs:
           upgraded to 0.9.0, which adds string-pool extraction and required prototype setup.
           v1.2.9 also installs the JSON-compatible `structuredClone` fallback used by the
           official ejs QuickJS test harness; a regression test checks deep-copy behavior.
+          v1.2.10 removes remote watch tracking from the playback gate: the earlier
+          tokio::join! waited for both tracking and stream lookup, so a stalled tracking
+          request could leave the loading state after the resolver had logged refusal.
+          History remains local. SponsorBlock now reads player timing from events and
+          resets its state on errors and stops.
           The supplied Windows log showed BotGuard starting and then returning Windows error 3 from
           JavaScript. The v1.2.8 working-directory change did not remove that error.
           v1.2.9 labels the bundle-load, interpreter, minter and test-token stages, then
@@ -452,7 +470,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.9 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.10 EXP — focused source audit
 
           Base
           ----
@@ -481,6 +499,10 @@ jobs:
           3d7f47610ba79ec62f28ac0180c926060ffd91f343307dad6ab5d05389c02726
           v1.2.9 BotGuard stage-context patch SHA-256:
           41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef
+          v1.2.10 local playback gate patch SHA-256:
+          3f18e33a01fc633f7d81b56aa5c76cdb14c6d874aa44ce9578aa44a7e7dca186
+          v1.2.10 SponsorBlock event-state patch SHA-256:
+          a2ca180dc790178883a53f4286cae9ee013b1287370818faf79732ea3db32b11
 
           Account isolation
           -----------------
@@ -520,7 +542,11 @@ jobs:
           interpreter execution, minter initialization and test-token minting, and runs
           Windows Actions probes with snapshot on and off. It narrows the operation that
           fails without suppressing the error; it does not establish a local path fix.
-          Runner network refusals do not prove end-user playback.
+          Runner network refusals do not prove end-user playback. v1.2.10 removes
+          the remote tracker request from the stream gate: the prior tokio::join!
+          waited for tracker.prepare() and stream resolution together, which could
+          keep the spinner visible after the resolver logged YouTube's refusal. History
+          remains local. SponsorBlock now consumes timing events instead of app.api.player.
 
           Thumbnails
           ----------
@@ -578,7 +604,7 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.9 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.10 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
@@ -592,8 +618,11 @@ jobs:
             printf 'v1.2.8 BotGuard launch-directory patch SHA-256: d2126857506173b84b9d7883f175c60de0f4e43510f37f1074a5965dbe162d5c\n'
             printf 'v1.2.9 structuredClone fallback patch SHA-256: 3d7f47610ba79ec62f28ac0180c926060ffd91f343307dad6ab5d05389c02726\n'
             printf 'v1.2.9 BotGuard stage-context patch SHA-256: 41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef\n'
+            printf 'v1.2.10 local playback gate patch SHA-256: 3f18e33a01fc633f7d81b56aa5c76cdb14c6d874aa44ce9578aa44a7e7dca186\n'
+            printf 'v1.2.10 SponsorBlock event-state patch SHA-256: a2ca180dc790178883a53f4286cae9ee013b1287370818faf79732ea3db32b11\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
+            printf 'v1.2.10 local playback and SponsorBlock patches: applied and compiled\n'
             printf 'Build/test/package result: PASS\n'
             printf 'Anonymous media result: see Playback-Probe.txt; CI network may be blocked\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
@@ -611,9 +640,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30

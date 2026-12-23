@@ -1,0 +1,126 @@
+diff --git a/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH/profile/config/plugins/sponsorblock/init.lua b/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH/profile/config/plugins/sponsorblock/init.lua
+--- a/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH/profile/config/plugins/sponsorblock/init.lua
++++ b/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH/profile/config/plugins/sponsorblock/init.lua
+@@ -78,6 +78,9 @@
+ local last_skipped = nil            -- for "Unskip" and votes
+ local marks, mark_start = {}, nil   -- segments being marked for submitting
+ local lookup = "idle"               -- idle, looking, done or failed
++-- Position and timing arrive through player events. Keep a local copy so
++-- the plugin does not depend on optional app.api.player exports.
++local player_state = { video_id = nil, position = 0, duration = 0, speed = 1, live = false }
+ 
+ -- Widgets, made in their slots.
+ local overlay = {}   -- notice, skip, highlight
+@@ -175,7 +178,7 @@
+   skipped[segment.UUID] = true
+   last_skipped = segment
+   local to = segment.segment[2]
+-  local duration = app.api.player.state().duration or 0
++  local duration = player_state.duration or 0
+   if duration > 0 then to = math.min(to, duration - 0.05) end
+   app.run("player.seek", { position = to })
+   log(automatic and "skipped" or "skipped (button)", segment.category, fmt(segment.segment[1]), "->", fmt(to))
+@@ -201,7 +204,7 @@
+ -- Looks at where playback is: skips, mutes, and shows the buttons.
+ local function check(position)
+   if not video_id then return end
+-  local speed = app.api.player.state().speed or 1
++  local speed = player_state.speed or 1
+   -- Rewound before a segment: it can be skipped again.
+   for _, s in ipairs(segments) do
+     if position < s.segment[1] - 0.5 then skipped[s.UUID] = nil end
+@@ -245,7 +248,7 @@
+     if (s.actionType == "skip" or s.actionType == "mute") and wait > 0 and wait < 0.6 and action(s.category) == "auto" then
+       exact_timer = app.timer(math.floor(wait * 1000), function()
+         exact_timer = nil
+-        check(app.api.player.state().position or 0)
++        check(player_state.position or 0)
+       end)
+       break
+     end
+@@ -299,23 +302,42 @@
+     show_ranges()
+     show_label()
+     app.emit("sponsorblock.segments", { video_id = id, segments = app.array(segments) })
+-    check(app.api.player.state().position or 0)
++    check(player_state.position or 0)
+   end)
+ end
+ 
+ app.on("player.loading", function(e)
+   clear()
+   video_id = e.video_id
++  player_state = { video_id = e.video_id, position = 0, duration = 0, speed = 1, live = false }
+   lookup = "idle"
+ end)
+-app.on("player.loaded", function()
+-  local state = app.api.player.state()
+-  if state.live or not video_id then return end
++app.on("player.loaded", function(e)
++  player_state.live = e.live == true
++  if player_state.live or not video_id then return end
+   look_up(video_id)
+ end)
+-app.on("player.position", function(e) check(e.position) end)
+-app.on("player.seeked", function(e) check(e.position) end)
+-app.on("player.stopped", function() video_id = nil; clear() end)
++app.on("player.position", function(e)
++  player_state.position = e.position or player_state.position
++  player_state.duration = e.duration or player_state.duration
++  check(player_state.position)
++end)
++app.on("player.duration", function(e) player_state.duration = e.duration or 0 end)
++app.on("player.speed", function(e) player_state.speed = e.speed or 1 end)
++app.on("player.seeked", function(e)
++  player_state.position = e.position or player_state.position
++  check(player_state.position)
++end)
++app.on("player.error", function()
++  video_id = nil
++  player_state = { video_id = nil, position = 0, duration = 0, speed = 1, live = false }
++  clear()
++end)
++app.on("player.stopped", function()
++  video_id = nil
++  player_state = { video_id = nil, position = 0, duration = 0, speed = 1, live = false }
++  clear()
++end)
+ -- The mini player has no room for the buttons.
+ app.on("player.docked", function(e)
+   if e.slot == "mini" then for name in pairs(overlay) do hide(name) end end
+@@ -362,7 +384,7 @@
+ -- "Skip ..." and "Jump to highlight", at the bottom right.
+ app.slot("player.overlay", function()
+   local skip_button = pill("yt-next-symbolic", "sb-skip-text", "Skip", function()
+-    local s = current(app.api.player.state().position or 0, "skip")
++    local s = current(player_state.position or 0, "skip")
+     if s then skip(s, false) end
+   end, "sb-skip")
+   skip_button.name = "sb-skip"
+@@ -516,7 +538,7 @@
+ ---------------------------------------------------------------------------
+ 
+ app.command("sponsorblock.skip", function()
+-  local s = current(app.api.player.state().position or 0, "skip")
++  local s = current(player_state.position or 0, "skip")
+   if not s then return nil end
+   skip(s, false)
+ end)
+@@ -543,7 +565,7 @@
+ 
+ -- ";" where a segment starts, and again where it ends.
+ app.command("sponsorblock.mark", function()
+-  local state = app.api.player.state()
++  local state = player_state
+   if not state.video_id then error("no video is playing") end
+   local t = state.position or 0
+   if not mark_start then
+@@ -583,7 +605,7 @@
+ end)
+ 
+ local function submit(dialog_rows)
+-  local state = app.api.player.state()
++  local state = player_state
+   local list = {}
+   for i, m in ipairs(marks) do
+     local row = dialog_rows and dialog_rows[i]
