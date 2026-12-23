@@ -1,0 +1,31 @@
+--- a/crates/innertube-js/src/lib.rs
++++ b/crates/innertube-js/src/lib.rs
+@@ -238,7 +238,7 @@
+ /// Eval the bundled lib (meriyah + astring) onto `globalThis`, then the solver core.
+ fn solver_setup() -> String {
+     format!(
+-        "{SOLVER_LIB}\nObject.assign(globalThis, lib.lib ?? lib);\nglobalThis.require = (name) => (lib.lib ?? lib)[name];\n{SOLVER_CORE}\nglobalThis.jsc = jsc.default ?? jsc;\n"
++        "{SOLVER_LIB}\nObject.assign(globalThis, lib.lib ?? lib);\nglobalThis.require = (name) => (lib.lib ?? lib)[name];\nglobalThis.structuredClone = globalThis.structuredClone || ((x) => JSON.parse(JSON.stringify(x)));\n{SOLVER_CORE}\nglobalThis.jsc = jsc.default ?? jsc;\n"
+     )
+ }
+ 
+@@ -352,6 +352,19 @@
+         assert!(out.contains("const x = 1 + 2"), "got: {out}");
+     }
+ 
++    /// QuickJS has no global structuredClone; ejs' QuickJS harness uses the
++    /// same JSON-compatible fallback for AST cloning.
++    #[test]
++    fn structured_clone_fallback_deep_copies_solver_values() {
++        let out = run_quickjs(
++            &solver_setup(),
++            "JSON.stringify((function(){var source={nested:[1]};var clone=structuredClone(source);clone.nested.push(2);return source;})())",
++            None,
++        )
++        .expect("structuredClone compatibility shim should be available");
++        assert_eq!(out, r#"{"nested":[1]}"#);
++    }
++
+     #[test]
+     fn solved_challenges_come_back_in_request_order() {
+         let output = r#"{"type":"result","responses":[{"type":"result","data":{"AAA":"xxx","BBB":"yyy"}}]}"#;

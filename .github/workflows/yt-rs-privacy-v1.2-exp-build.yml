@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.8 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.9 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v128-exp-windows
+  group: ytrs-privacy-v129-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -80,12 +80,53 @@ jobs:
       - name: Build portable BotGuard helper
         shell: pwsh
         run: |
+          $botguardPatch = Join-Path $env:GITHUB_WORKSPACE "patch-input\rustypipe-botguard-v1.2.9-stage-context.patch"
+          $expectedBotguardPatchSha = "41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef"
+          $actualBotguardPatchSha = (Get-FileHash -Path $botguardPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualBotguardPatchSha -ne $expectedBotguardPatchSha) {
+            throw "BotGuard stage-context patch hash mismatch: $actualBotguardPatchSha"
+          }
+          $botguard = Join-Path $env:GITHUB_WORKSPACE "botguard"
+          git -C $botguard apply --check $botguardPatch
+          if ($LASTEXITCODE -ne 0) { throw "BotGuard stage-context patch does not apply" }
+          git -C $botguard apply $botguardPatch
+          if ($LASTEXITCODE -ne 0) { throw "BotGuard stage-context patch failed to apply" }
+
           rustup toolchain install stable --profile minimal
           rustup target add x86_64-pc-windows-msvc --toolchain stable
           $env:RUSTFLAGS = "-C target-feature=+crt-static"
           cargo +stable build --locked --release --target x86_64-pc-windows-msvc --manifest-path "$env:GITHUB_WORKSPACE\botguard\Cargo.toml"
           $helper = Join-Path $env:GITHUB_WORKSPACE "botguard\target\x86_64-pc-windows-msvc\release\rustypipe-botguard.exe"
           if (!(Test-Path $helper)) { throw "BotGuard helper build did not produce $helper" }
+
+      - name: Probe BotGuard helper path with and without snapshots
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $helper = Join-Path $env:GITHUB_WORKSPACE "botguard\target\x86_64-pc-windows-msvc\release\rustypipe-botguard.exe"
+          $probeRoot = Join-Path $env:RUNNER_TEMP "ytrs-botguard-stage-probe"
+          New-Item -ItemType Directory -Force -Path $probeRoot | Out-Null
+          $env:RUST_LOG = "error"
+          $failed = $false
+          foreach ($mode in @("snapshot", "no-snapshot")) {
+            $stdout = Join-Path $probeRoot "$mode.stdout.tmp"
+            $stderr = Join-Path $probeRoot "$mode.stderr.txt"
+            $snapshot = Join-Path $probeRoot "$mode.snapshot.bin"
+            $arguments = @("--webpo", "--json", "--video-id", "QKYSqU_6Q0k")
+            if ($mode -eq "no-snapshot") {
+              $arguments += "--no-snapshot"
+            } else {
+              $arguments += @("--snapshot-file", $snapshot)
+            }
+            $process = Start-Process -FilePath $helper -ArgumentList $arguments -WorkingDirectory (Split-Path $helper) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            Remove-Item -Force -ErrorAction SilentlyContinue $stdout
+            Write-Output "BotGuard helper $mode exit code: $($process.ExitCode)"
+            if (Test-Path $stderr) { Get-Content $stderr }
+            if ($process.ExitCode -ne 0) { $failed = $true }
+          }
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $probeRoot
+          if ($failed) { exit 1 }
 
       - name: Install Windows GTK4 and MPV build dependencies
         uses: msys2/setup-msys2@v2
@@ -187,6 +228,14 @@ jobs:
           git -C "$workspace/sabr-probe" apply --check "$ejs_compat"
           git -C "$workspace/sabr-probe" apply "$ejs_compat"
 
+          structuredclone_patch="$workspace/patch-input/innertube-rs-v1.2.9-ejs-structuredclone.patch"
+          expected_structuredclone_sha="3d7f47610ba79ec62f28ac0180c926060ffd91f343307dad6ab5d05389c02726"
+          tr -d "\\r" < "$structuredclone_patch" > "$structuredclone_patch.lf"
+          mv "$structuredclone_patch.lf" "$structuredclone_patch"
+          echo "$expected_structuredclone_sha  $structuredclone_patch" | sha256sum -c -
+          git -C "$workspace/sabr-probe" apply --check "$structuredclone_patch"
+          git -C "$workspace/sabr-probe" apply "$structuredclone_patch"
+
           rustc --version
           cargo --version
           cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube-js
@@ -278,7 +327,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -337,7 +386,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.8 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.9 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -357,18 +406,16 @@ jobs:
           If those do not yield a usable stream, it uses the pinned Rust SABR/UMP client
           and passes video and audio segments into libmpv through ytstream callbacks.
           The Rust n-sig parser remains a fast path. The vendored yt-dlp ejs fallback is
-          upgraded to 0.9.0, which adds current obfuscated string-pool extraction and keeps
-          required prototype-helper initialization calls. The 0.9.0 esbuild bundles expose
-          module namespaces and use a dynamic require bridge. The Rust harness unwraps
-          `lib.lib` and `jsc.default`, then resolves bundled `meriyah` through
-          `globalThis.require`. The unit test evaluates this same solver setup. Both
-          JavaScript bundles are pinned by SHA-256 in the build workflow. This targets the
-          observed dynamic-require failure. The build does not prove playback; YouTube
-          must serve an anonymous stream for the selected player format. The BotGuard process
-          now starts with its executable directory as its working directory,
-          independent of the GTK launcher's current directory. Actions records whether this
-          resolves the reported helper path failure; no playback claim is made from a build
-          alone. If SABR still fails, the app displays the resolver error.
+          upgraded to 0.9.0, which adds string-pool extraction and required prototype setup.
+          v1.2.9 also installs the JSON-compatible `structuredClone` fallback used by the
+          official ejs QuickJS test harness; a regression test checks deep-copy behavior.
+          The supplied Windows log showed BotGuard starting and then returning Windows error 3 from
+          JavaScript. The v1.2.8 working-directory change did not remove that error.
+          v1.2.9 labels the bundle-load, interpreter, minter and test-token stages, then
+          probes the helper on Windows both with and without a snapshot. These diagnostics
+          preserve the error and narrow its source. The build does not prove playback;
+          YouTube must serve an anonymous stream for the selected player format. If SABR
+          still fails, the app displays the resolver error.
           No Google account login, credentials, or account cookies are used. The SABR
           client may keep public consent state in memory; it is not saved. BotGuard
           snapshots and the n-sig cache stay under portable-data\cache.
@@ -397,7 +444,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.8 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.9 EXP — focused source audit
 
           Base
           ----
@@ -421,6 +468,11 @@ jobs:
           4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87
           v1.2.8 ejs namespace compatibility patch SHA-256:
           aa1c48135a9ebee0012c63a8ecd78ba06252be0232306db01e4ea022748f2701
+
+          v1.2.9 structuredClone fallback and regression-test patch SHA-256:
+          3d7f47610ba79ec62f28ac0180c926060ffd91f343307dad6ab5d05389c02726
+          v1.2.9 BotGuard stage-context patch SHA-256:
+          41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef
 
           Account isolation
           -----------------
@@ -447,14 +499,20 @@ jobs:
           headless CI does not prove playback through GTK/libmpv on the user's network.
           The v1.2.6 native parser patch remains as a fast path. The previous bundled
           ejs 0.8.0 fallback did not inspect obfuscated string pools and could generate an
-          empty solver list, producing the observed "solver threw: no solutions:" error.
-          v1.2.8 replaces both bundled ejs assets with the official yt-dlp ejs 0.9.0
-          release. That release adds string-pool solver extraction and preserves calls that
-          initialize player prototype helpers. Its esbuild IIFEs export CommonJS namespaces
-          and call dynamic require for `meriyah`; the compatibility patch unwraps `lib.lib`,
-          installs the narrow `require` bridge, and normalizes `jsc.default`. The unit test
-          evaluates the same solver setup before compiling. Runner network refusals do not
-          prove end-user playback.
+          empty solver list, producing the observed `solver threw: no solutions:` error.
+          v1.2.8 replaced both ejs assets with official yt-dlp ejs 0.9.0. Its esbuild
+          bundles export CommonJS namespaces and dynamically require `meriyah`; the
+          compatibility patch unwraps `lib.lib`, installs the narrow `require` bridge,
+          and normalizes `jsc.default`. The subsequent local log showed `structuredClone
+          is not defined`: the official ejs QuickJS harness supplies a JSON clone fallback
+          for that environment. v1.2.9 ports the fallback and adds a deep-copy regression
+          test. The user's BotGuard log shows the helper process starts but its JavaScript
+          runtime returns Windows OS error 3 three times. That disproves the v1.2.8 working
+          directory change as a fix. v1.2.9 adds stage context for bundle loading,
+          interpreter execution, minter initialization and test-token minting, and runs
+          Windows Actions probes with snapshot on and off. It narrows the operation that
+          fails without suppressing the error; it does not establish a local path fix.
+          Runner network refusals do not prove end-user playback.
 
           Thumbnails
           ----------
@@ -512,7 +570,7 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.8 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.9 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
@@ -524,6 +582,8 @@ jobs:
             printf 'yt-dlp ejs 0.9.0 lib SHA-256: 4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87\n'
             printf 'v1.2.8 ejs dynamic-require compatibility patch SHA-256: aa1c48135a9ebee0012c63a8ecd78ba06252be0232306db01e4ea022748f2701\n'
             printf 'v1.2.8 BotGuard launch-directory patch SHA-256: d2126857506173b84b9d7883f175c60de0f4e43510f37f1074a5965dbe162d5c\n'
+            printf 'v1.2.9 structuredClone fallback patch SHA-256: 3d7f47610ba79ec62f28ac0180c926060ffd91f343307dad6ab5d05389c02726\n'
+            printf 'v1.2.9 BotGuard stage-context patch SHA-256: 41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
@@ -543,9 +603,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.9-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30

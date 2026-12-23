@@ -1,0 +1,43 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -246,7 +246,9 @@
+             })?)
+         };
+ 
+-        rt.load_code().await?;
++        rt.load_code().await.map_err(|error| {
++            Error::Js(format!("load embedded BotGuard bundle: {error}").into())
++        })?;
+ 
+         let created_at = OffsetDateTime::now_utc();
+         let challenge_data = get_challenge(client).await?;
+@@ -263,7 +265,8 @@
+                     DEFAULT_UA,
+                 ],
+             )
+-            .await?;
++            .await
++            .map_err(|error| Error::Js(format!("execute BotGuard interpreter: {error}").into()))?;
+ 
+         let resp = client
+             .post("https://www.youtube.com/api/jnn/v1/GenerateIT")
+@@ -286,12 +289,17 @@
+             .as_u64()
+             .ok_or(Error::InvalidResponse("could not get lifetime".into()))?;
+ 
+-        rt.call_js_fn(b"newMinter", &[integrity_token]).await?;
++        rt.call_js_fn(b"newMinter", &[integrity_token])
++            .await
++            .map_err(|error| Error::Js(format!("initialize BotGuard minter: {error}").into()))?;
+ 
+         // Test botguard
+         {
+             let vdata = "Cgs4bFZSaUotYTYtQSiJnvu8BjIKCgJERRIEEgAgFw==";
+-            let po_token = rt.call_js_fn_str(b"mint", &[vdata]).await?;
++            let po_token = rt
++                .call_js_fn_str(b"mint", &[vdata])
++                .await
++                .map_err(|error| Error::Js(format!("mint BotGuard test token: {error}").into()))?;
+             validate_potoken(&po_token)
+                 .map_err(|e| Error::InvalidPoToken(format!("check failed: {e}").into()))?;
+         }
