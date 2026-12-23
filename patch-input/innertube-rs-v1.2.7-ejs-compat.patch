@@ -8,7 +8,6 @@ diff --git a/crates/innertube-js/src/lib.rs b/crates/innertube-js/src/lib.rs
 +        "{SOLVER_LIB}\nObject.assign(globalThis, lib.lib ?? lib);\n{SOLVER_CORE}\nglobalThis.jsc = jsc.default ?? jsc;\n"
 +    )
  }
-
 @@ -345,3 +347,3 @@
      #[test]
      fn the_bundled_solver_lib_runs_in_quickjs() {
