@@ -237,7 +237,7 @@ jobs:
           git -C "$workspace/upstream" apply "$sabr_error"
 
           sabr_runtime="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.13-sabr-runtime-fallback.patch"
-          expected_sabr_runtime_sha="e414469826cd452204ff92d65f5b5a4d36c6998384dffc5721d691ded47f2846"
+          expected_sabr_runtime_sha="d624702faea4c8bc6a2576b8ca9609e436761fe46d346e7029baef0ac31175ce"
           tr -d "\\r" < "$sabr_runtime" > "$sabr_runtime.lf"
           mv "$sabr_runtime.lf" "$sabr_runtime"
           echo "$expected_sabr_runtime_sha  $sabr_runtime" | sha256sum -c -
@@ -313,7 +313,7 @@ jobs:
           git -C "$workspace/sabr-probe" apply "$po_token_patch"
 
           fetch_metadata="$workspace/patch-input/innertube-rs-v1.2.13-fetch-metadata-headers.patch"
-          expected_fetch_metadata_sha="8fa7b8beb505350b4868a6fd84e31354a2fab86ae75d4dbf17fe61bc427a3350"
+          expected_fetch_metadata_sha="60a2f4f4fb44e67acf790f0260feb8640333c9fe6b73602486305413358fcbe3"
           tr -d "\\r" < "$fetch_metadata" > "$fetch_metadata.lf"
           mv "$fetch_metadata.lf" "$fetch_metadata"
           echo "$expected_fetch_metadata_sha  $fetch_metadata" | sha256sum -c -
@@ -595,9 +595,9 @@ jobs:
           v1.2.12 PO-token propagation patch SHA-256:
           73aeb5a9c4ccaef6f47039dae4ff0d6e3b11327b3dd26ebe9137b8308be8b4cf
           v1.2.13 FreeTube-style request metadata and SABR runtime fallback patch SHA-256:
-          e414469826cd452204ff92d65f5b5a4d36c6998384dffc5721d691ded47f2846
+          d624702faea4c8bc6a2576b8ca9609e436761fe46d346e7029baef0ac31175ce
           v1.2.13 innertube-rs fetch metadata patch SHA-256:
-          8fa7b8beb505350b4868a6fd84e31354a2fab86ae75d4dbf17fe61bc427a3350
+          60a2f4f4fb44e67acf790f0260feb8640333c9fe6b73602486305413358fcbe3
 
           Account isolation
           -----------------
@@ -742,8 +742,8 @@ jobs:
             printf 'v1.2.10 SponsorBlock event-state patch SHA-256: 37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3\n'
             printf 'v1.2.11 SSR playability fallback patch SHA-256: 50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1\n'
             printf 'v1.2.12 PO-token propagation patch SHA-256: 73aeb5a9c4ccaef6f47039dae4ff0d6e3b11327b3dd26ebe9137b8308be8b4cf\n'
-            printf 'v1.2.13 FreeTube-style request metadata + SABR runtime patch SHA-256: e414469826cd452204ff92d65f5b5a4d36c6998384dffc5721d691ded47f2846\n'
-            printf 'v1.2.13 innertube-rs fetch metadata patch SHA-256: 8fa7b8beb505350b4868a6fd84e31354a2fab86ae75d4dbf17fe61bc427a3350\n'
+            printf 'v1.2.13 FreeTube-style request metadata + SABR runtime patch SHA-256: d624702faea4c8bc6a2576b8ca9609e436761fe46d346e7029baef0ac31175ce\n'
+            printf 'v1.2.13 innertube-rs fetch metadata patch SHA-256: 60a2f4f4fb44e67acf790f0260feb8640333c9fe6b73602486305413358fcbe3\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p innertube; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'v1.2.13 FreeTube-style headers, startup fallback, SABR error routing and playhead updates applied and compiled\n'

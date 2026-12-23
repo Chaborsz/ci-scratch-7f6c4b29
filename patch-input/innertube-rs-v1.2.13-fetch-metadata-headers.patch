@@ -8,7 +8,7 @@ diff --git a/crates/innertube/src/client/session.rs b/crates/innertube/src/clien
 -const GET_WATCH_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/get_watch?prettyPrint=false";
 +const GET_WATCH_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/get_watch?prettyPrint=false";
 +
-+/// Match the same-origin fetch headers FreeTube sets for YouTube InnerTube calls.
++/// Match browser same-origin fetch metadata on anonymous web InnerTube calls.
 +/// reqwest does not synthesize Fetch Metadata headers, and YouTube can classify a
 +/// headerless anonymous /player request differently from a browser session.
 +fn web_innertube_headers(rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {

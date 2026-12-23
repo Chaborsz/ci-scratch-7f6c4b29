@@ -10,17 +10,20 @@ diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
      /// The video started for the watch page (playing, loading or ended).
      static SHOWN: RefCell<Option<String>> = const { RefCell::new(None) };
      /// A video can emit FileLoaded again after a quality change. Record only
-@@ -70,6 +72,10 @@
+@@ -70,7 +70,11 @@
      app.player.set_stable_volume(settings.stable_volume);
      app.player.connect(|event, state| match event {
-         PlayerEvent::AudioFailed => recover(state, "the audio"),
-+        PlayerEvent::Error(message) if state.quality.as_deref() == Some("SABR") => {
-+            tracing::warn!(video_id = state.video_id.as_deref().unwrap_or("unknown"), error = %message, "anonymous SABR playback failed");
-+            failed(&format!("Anonymous SABR playback failed: {message}"), None)
+-        PlayerEvent::AudioFailed => recover(state, "the audio"),
++        PlayerEvent::AudioFailed if state.quality.as_deref() == Some("SABR") => {
++            failed("Anonymous SABR audio track failed to open", None)
 +        }
++        PlayerEvent::AudioFailed => recover(state, "the audio"),
+         PlayerEvent::Error(message) if state.quality.as_deref() == Some("SABR") => {
++            tracing::warn!(video_id = state.video_id.as_deref().unwrap_or("unknown"), error = %message, "anonymous SABR playback failed");
+-            failed(&format!("SABR playback failed: {message}"), None)
++            failed(&format!("Anonymous SABR playback failed: {message}"), None)
+         }
          PlayerEvent::Error(_) => recover(state, "the video"),
-         PlayerEvent::Loaded => {
-             let current = CURRENT.with(|video| video.borrow().clone());
 @@ -136,6 +142,12 @@
      };
      let already = RECOVERED.with(|r| r.borrow().as_deref() == Some(video_id.as_str()));
