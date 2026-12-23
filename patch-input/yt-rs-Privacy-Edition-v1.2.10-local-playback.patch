@@ -1,4 +1,3 @@
-diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
 --- a/crates/yt-app/src/playback.rs
 +++ b/crates/yt-app/src/playback.rs
 @@ -233,14 +233,10 @@
@@ -18,7 +17,7 @@ diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
          runtime::spawn_local(async move {
              load(&video.id, &local, start, generation).await;
          });
-@@ -250,19 +246,16 @@
+@@ -250,17 +246,14 @@
          let app = crate::app::app();
          let streams = app.streams.clone();
          let id = video.id.clone();
@@ -28,18 +27,16 @@ diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
 -        );
 +        // A stream refusal must reach the UI even if YouTube's separate
 +        // watch-tracking request stalls. Privacy Edition records history
-+        // locally and doesn't wait on that account endpoint.
++        // locally and doesn't wait on that remote request.
 +        let lookup = runtime::background(async move { streams.resolve(&id).await }).await;
          if GENERATION.with(Cell::get) != generation {
              return;
          }
+-        let position = start
+-            .or(resume)
+-            .or_else(|| fallback_resume(&video))
+-            .unwrap_or(0.0);
++        let position = start.or_else(|| fallback_resume(&video)).unwrap_or(0.0);
          match lookup {
              Ok(streams) => {
--                let start = start
--                    .or(resume)
--                    .or_else(|| fallback_resume(&video))
--                    .unwrap_or(0.0);
-+                let start = start.or_else(|| fallback_resume(&video)).unwrap_or(0.0);
                  let mut streams = (*streams).clone();
-                 if streams.title.is_none() && !video.title.is_empty() {
-                     streams.title = Some(video.title.clone());
