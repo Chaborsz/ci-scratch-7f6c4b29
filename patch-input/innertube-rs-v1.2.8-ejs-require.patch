@@ -1,0 +1,22 @@
+--- a/crates/innertube-js/src/lib.rs
++++ b/crates/innertube-js/src/lib.rs
+@@ -237,7 +237,9 @@
+ 
+ /// Eval the bundled lib (meriyah + astring) onto `globalThis`, then the solver core.
+ fn solver_setup() -> String {
+-    format!("{SOLVER_LIB}\nObject.assign(globalThis, lib);\n{SOLVER_CORE}\n")
++    format!(
++        "{SOLVER_LIB}\nObject.assign(globalThis, lib.lib ?? lib);\nglobalThis.require = (name) => (lib.lib ?? lib)[name];\n{SOLVER_CORE}\nglobalThis.jsc = jsc.default ?? jsc;\n"
++    )
+ }
+ 
+ /// Full solve: parse `base.js` and emit `preprocessed_player` for caching.
+@@ -344,7 +346,7 @@
+     /// The bundled solver lib (meriyah and astring) loads in quickjs-ng and round-trips a snippet.
+     #[test]
+     fn the_bundled_solver_lib_runs_in_quickjs() {
+-        let setup = format!("{SOLVER_LIB}\nObject.assign(globalThis, lib);\n");
++        let setup = solver_setup();
+         let out = run_quickjs(&setup, "astring.generate(meriyah.parse('const x = 1+2;'))", None)
+             .expect("lib should run in quickjs");
+         assert!(out.contains("const x = 1 + 2"), "got: {out}");

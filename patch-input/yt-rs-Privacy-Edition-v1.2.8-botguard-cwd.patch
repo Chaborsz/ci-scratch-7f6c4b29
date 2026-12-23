@@ -1,0 +1,17 @@
+diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
+--- a/crates/yt-core/src/innertube.rs
++++ b/crates/yt-core/src/innertube.rs
+@@ -6,6 +6,13 @@
+ std::fs::create_dir_all(parent)
+     .map_err(|error| Error::Streams(format!("couldn't prepare the BotGuard snapshot: {error}")))?;
+ let mut command = Command::new(&config.executable);
++if let Some(helper_directory) = config
++    .executable
++    .parent()
++    .filter(|path| !path.as_os_str().is_empty())
++{
++    command.current_dir(helper_directory);
++}
+ command
+     .kill_on_drop(true)
+     .arg("--webpo")

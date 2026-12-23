@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.7 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.8 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v127-exp-windows
+  group: ytrs-privacy-v128-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -155,6 +155,14 @@ jobs:
           git -C "$workspace/upstream" apply --check "$followup_v126"
           git -C "$workspace/upstream" apply "$followup_v126"
 
+          botguard_cwd="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.8-botguard-cwd.patch"
+          expected_botguard_cwd_sha="b4157023ff528623b5deecd24a7aa027a6289e73db2aa5d2da45fc033c2595ee"
+          tr -d "\\r" < "$botguard_cwd" > "$botguard_cwd.lf"
+          mv "$botguard_cwd.lf" "$botguard_cwd"
+          echo "$expected_botguard_cwd_sha  $botguard_cwd" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$botguard_cwd"
+          git -C "$workspace/upstream" apply "$botguard_cwd"
+
           nsig_patch="$workspace/patch-input/innertube-rs-v1.2.6-nsig.patch"
           expected_nsig_patch_sha="4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc"
           tr -d "\\r" < "$nsig_patch" > "$nsig_patch.lf"
@@ -168,8 +176,8 @@ jobs:
           git -C "$workspace/sabr-probe" apply --check "$nsig_patch"
           git -C "$workspace/sabr-probe" apply "$nsig_patch"
 
-          ejs_compat="$workspace/patch-input/innertube-rs-v1.2.7-ejs-compat.patch"
-          expected_ejs_compat_sha="bcf73d8c047240272b9c2ff4d9ea25cd008f44b3b90cc3ff5d90e97a6118f384"
+          ejs_compat="$workspace/patch-input/innertube-rs-v1.2.8-ejs-require.patch"
+          expected_ejs_compat_sha="aa1c48135a9ebee0012c63a8ecd78ba06252be0232306db01e4ea022748f2701"
           tr -d "\\r" < "$ejs_compat" > "$ejs_compat.lf"
           mv "$ejs_compat.lf" "$ejs_compat"
           echo "$expected_ejs_compat_sha  $ejs_compat" | sha256sum -c -
@@ -270,7 +278,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -329,7 +337,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.7 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.8 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -350,14 +358,17 @@ jobs:
           and passes video and audio segments into libmpv through ytstream callbacks.
           The Rust n-sig parser remains a fast path. The vendored yt-dlp ejs fallback is
           upgraded to 0.9.0, which adds current obfuscated string-pool extraction and keeps
-          required prototype-helper initialization calls. The 0.9.0 esbuild bundles
-          expose module namespaces, so the Rust harness unwraps `lib.lib` and
-          `jsc.default` before use. Both JavaScript bundles are pinned by SHA-256 in the
-          build workflow. This targets the observed empty "no solutions" failure; YouTube
+          required prototype-helper initialization calls. The 0.9.0 esbuild bundles expose
+          module namespaces and use a dynamic require bridge. The Rust harness unwraps
+          `lib.lib` and `jsc.default`, then resolves bundled `meriyah` through
+          `globalThis.require`. The unit test evaluates this same solver setup. Both
+          JavaScript bundles are pinned by SHA-256 in the build workflow. This targets the
+          observed dynamic-require failure; YouTube
           playback still depends on the player format and whether YouTube serves anonymous
-          streams to your network. If SABR still fails,
-          the app displays the resolver error; BotGuard helper errors include a short local
-          stderr detail, not token output.
+          streams to your network. The BotGuard process now starts with its executable directory as its working directory,
+          independent of the GTK launcher's current directory. Actions records whether this
+          resolves the reported helper path failure; no playback claim is made from a build
+          alone. If SABR still fails, the app displays the resolver error.
           No Google account login, credentials, or account cookies are used. The SABR
           client may keep public consent state in memory; it is not saved. BotGuard
           snapshots and the n-sig cache stay under portable-data\cache.
@@ -386,7 +397,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.7 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.8 EXP — focused source audit
 
           Base
           ----
@@ -400,14 +411,16 @@ jobs:
           356afe55ac025b9af35ae9fa9359e47ee80b133964b1440874cad498d89d37cc
           v1.2.6 playback follow-up patch SHA-256:
           bf504ce3f857625053a5728fa1f5702f043ec6809c0a4fc8b916e5becacf70c4
+          v1.2.8 BotGuard launch-directory patch SHA-256:
+          b4157023ff528623b5deecd24a7aa027a6289e73db2aa5d2da45fc033c2595ee
           v1.2.6 n-sig matcher patch SHA-256:
           4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc
           yt-dlp ejs 0.9.0 core SHA-256:
           e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4
           yt-dlp ejs 0.9.0 lib SHA-256:
           4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87
-          v1.2.7 ejs namespace compatibility patch SHA-256:
-          bcf73d8c047240272b9c2ff4d9ea25cd008f44b3b90cc3ff5d90e97a6118f384
+          v1.2.8 ejs namespace compatibility patch SHA-256:
+          aa1c48135a9ebee0012c63a8ecd78ba06252be0232306db01e4ea022748f2701
 
           Account isolation
           -----------------
@@ -435,13 +448,13 @@ jobs:
           The v1.2.6 native parser patch remains as a fast path. The previous bundled
           ejs 0.8.0 fallback did not inspect obfuscated string pools and could generate an
           empty solver list, producing the observed "solver threw: no solutions:" error.
-          v1.2.7 replaces both bundled ejs assets with the official yt-dlp ejs 0.9.0
+          v1.2.8 replaces both bundled ejs assets with the official yt-dlp ejs 0.9.0
           release. That release adds string-pool solver extraction and preserves calls that
-          initialize player prototype helpers. Its esbuild IIFEs export CommonJS namespace
-          objects; the v1.2.7 compatibility patch unwraps `lib.lib` and `jsc.default`
-          for the Rust QuickJS harness. GitHub Actions verifies both release asset hashes
-          and the compatibility patch before compiling. Existing innertube-js tests and
-          yt-core/yt-app tests still run; runner network refusals do not prove end-user playback.
+          initialize player prototype helpers. Its esbuild IIFEs export CommonJS namespaces
+          and call dynamic require for `meriyah`; the compatibility patch unwraps `lib.lib`,
+          installs the narrow `require` bridge, and normalizes `jsc.default`. The unit test
+          evaluates the same solver setup before compiling. Runner network refusals do not
+          prove end-user playback.
 
           Thumbnails
           ----------
@@ -499,7 +512,7 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.7 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.8 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
@@ -509,7 +522,8 @@ jobs:
             printf 'v1.2.6 n-sig matcher patch SHA-256: 4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc\n'
             printf 'yt-dlp ejs 0.9.0 core SHA-256: e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4\n'
             printf 'yt-dlp ejs 0.9.0 lib SHA-256: 4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87\n'
-            printf 'v1.2.7 ejs namespace compatibility patch SHA-256: bcf73d8c047240272b9c2ff4d9ea25cd008f44b3b90cc3ff5d90e97a6118f384\n'
+            printf 'v1.2.8 ejs dynamic-require compatibility patch SHA-256: aa1c48135a9ebee0012c63a8ecd78ba06252be0232306db01e4ea022748f2701\n'
+            printf 'v1.2.8 BotGuard launch-directory patch SHA-256: b4157023ff528623b5deecd24a7aa027a6289e73db2aa5d2da45fc033c2595ee\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
@@ -524,14 +538,14 @@ jobs:
           cd "$workspace/dist"
           zip -qr "$workspace/$name.zip" "$name"
           unzip -tq "$workspace/$name.zip"
-          sha256sum "$workspace/$name.zip" | tee "$workspace/$name.zip.sha256"
+          (cd "$workspace" && sha256sum "$name.zip") | tee "$workspace/$name.zip.sha256"
 
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.7-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.8-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30
