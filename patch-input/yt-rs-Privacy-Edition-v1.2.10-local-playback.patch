@@ -1,6 +1,16 @@
 --- a/crates/yt-app/src/playback.rs
 +++ b/crates/yt-app/src/playback.rs
-@@ -233,14 +233,10 @@
+@@ -70,6 +70,9 @@
+     app.player.set_stable_volume(settings.stable_volume);
+     app.player.connect(|event, state| match event {
+         PlayerEvent::AudioFailed => recover(state, "the audio"),
++        PlayerEvent::Error(message) if state.quality.as_deref() == Some("SABR") => {
++            failed(&format!("SABR playback failed: {message}"), None)
++        }
+         PlayerEvent::Error(_) => recover(state, "the video"),
+         PlayerEvent::Loaded => {
+             let current = CURRENT.with(|video| video.borrow().clone());
+@@ -233,14 +236,10 @@
  
  /// Looks the streams up, and plays them; or says why YouTube won't.
  fn look_up(video: Video, start: Option<f64>, generation: u64) {
@@ -17,7 +27,7 @@
          runtime::spawn_local(async move {
              load(&video.id, &local, start, generation).await;
          });
-@@ -250,17 +246,14 @@
+@@ -250,17 +249,14 @@
          let app = crate::app::app();
          let streams = app.streams.clone();
          let id = video.id.clone();

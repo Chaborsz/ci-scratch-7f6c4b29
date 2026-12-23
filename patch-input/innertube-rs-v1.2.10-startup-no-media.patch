@@ -1,0 +1,116 @@
+--- a/crates/innertube/src/bootstrap.rs
++++ b/crates/innertube/src/bootstrap.rs
+@@ -32,6 +32,9 @@
+     NotVod,
+     #[error("live stream player requires a live video")]
+     NotLive,
++    /// The server never supplied initial playable VOD media after repeated empty rounds.
++    #[error("no playable SABR media after {rounds} rounds (last STREAM_PROTECTION_STATUS: {protection_status:?})")]
++    NoMedia { rounds: u64, protection_status: Option<i32> },
+     /// A running session gave up after `attempts` consecutive failed SABR requests.
+     #[error("{attempts} requests failed in a row: {last}")]
+     RequestsFailed { attempts: u32, last: CoreError },
+@@ -58,6 +61,8 @@
+             Self::Core(e) | Self::RequestsFailed { last: e, .. } => core_kind(e),
+             Self::Pot(e) => pot_kind(e),
+             Self::BadPoToken => Refused,
++            Self::NoMedia { protection_status: Some(status), .. } if *status >= 2 => Refused,
++            Self::NoMedia { .. } => Network,
+             Self::NoVideoFormats | Self::NoAudioFormats | Self::NotVod | Self::NotLive => Unavailable,
+             Self::Js(_) | Self::MissingVisitorData | Self::NoPlayerJsUrl => Internal,
+         }
+--- a/crates/innertube/src/segment_vod.rs
++++ b/crates/innertube/src/segment_vod.rs
+@@ -587,6 +587,24 @@
+ 
+ /// Consecutive failed SABR POSTs after which the session gives up.
+ const MAX_FAILED_POSTS: u32 = 8;
++/// Bound the initial wait when SABR keeps returning no playable audio/video media.
++const STARTUP_MEDIA_TIMEOUT: Duration = Duration::from_secs(60);
++
++fn startup_no_media_failure(media_ready: bool, elapsed: Duration, attestation_exhausted: bool) -> bool {
++    !media_ready && (attestation_exhausted || elapsed >= STARTUP_MEDIA_TIMEOUT)
++}
++
++fn stop_for_missing_start_media(shared: &Shared, rounds: u64, protection_status: Option<i32>) {
++    tracing::warn!(
++        "[segvod] startup ended without audio/video media after {rounds} rounds; STREAM_PROTECTION_STATUS={protection_status:?}"
++    );
++    *shared.failure.lock().unwrap() = Some(Arc::new(StreamError::NoMedia {
++        rounds,
++        protection_status,
++    }));
++    shared.stop.store(true, Ordering::Relaxed);
++    shared.arrived.notify_all();
++}
+ 
+ async fn fetch_loop(
+     shared: Arc<Shared>,
+@@ -602,6 +620,9 @@
+     let mut hold_until: Option<Instant> = None;
+     let mut round = 0u64;
+     let mut failed_posts = 0u32;
++    let startup_started = Instant::now();
++    let mut start_media_ready = false;
++    let mut last_protection_status = None;
+     'fetch: while !shared.stop.load(Ordering::Relaxed) {
+         let pin = shared.pin.load(Ordering::Relaxed);
+         if pin != applied_pin {
+@@ -712,6 +733,18 @@
+             secs * 1000.0
+         );
+         round += 1;
++        last_protection_status = status.or(last_protection_status);
++        let playhead = shared.playhead_ms.load(Ordering::Relaxed);
++        {
++            let store = shared.store.lock().unwrap();
++            let video = shared.video_choice();
++            start_media_ready |= store.covered_until(&video, playhead) > playhead
++                && store.covered_until(&[shared.audio_itag], playhead) > playhead;
++        }
++        if startup_no_media_failure(start_media_ready, startup_started.elapsed(), false) {
++            stop_for_missing_start_media(&shared, round, last_protection_status);
++            break 'fetch;
++        }
+         if let Some(r) = redirect {
+             url = r;
+             continue;
+@@ -722,8 +755,21 @@
+                 engine.set_ustreamer_config(config);
+             }
+         }
+-        if let ReattestOutcome::Reminted { token, .. } = reattest.run(status).await {
+-            engine.set_po_token(token);
++        let attestation_exhausted = match reattest.run(status).await {
++            ReattestOutcome::Reminted { token, .. } => {
++                engine.set_po_token(token);
++                false
++            }
++            ReattestOutcome::Exhausted => true,
++            ReattestOutcome::Nothing => false,
++        };
++        if startup_no_media_failure(
++            start_media_ready,
++            startup_started.elapsed(),
++            attestation_exhausted,
++        ) {
++            stop_for_missing_start_media(&shared, round, last_protection_status);
++            break 'fetch;
+         }
+         {
+             let mut store = shared.store.lock().unwrap();
+@@ -747,6 +793,14 @@
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn startup_without_playable_tracks_fails_on_a_deadline_or_exhausted_attestation() {
++        assert!(!startup_no_media_failure(false, Duration::from_secs(59), false));
++        assert!(startup_no_media_failure(false, STARTUP_MEDIA_TIMEOUT, false));
++        assert!(startup_no_media_failure(false, Duration::from_secs(1), true));
++        assert!(!startup_no_media_failure(true, STARTUP_MEDIA_TIMEOUT * 2, true));
++    }
++
+     fn seg(itag: i32, seq: i64, start: i64, dur: i64) -> MediaSegment {
+         MediaSegment { itag, seq: Some(seq), start_ms: Some(start), duration_ms: Some(dur), init: false, bytes: vec![seq as u8] }
+     }

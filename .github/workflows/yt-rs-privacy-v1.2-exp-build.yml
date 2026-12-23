@@ -221,12 +221,20 @@ jobs:
           git -C "$workspace/upstream" apply "$botguard_cwd"
 
           playback_local="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.10-local-playback.patch"
-          expected_playback_local_sha="c8fbe9dbe21af2d44630ee56c49bd8518c2d5f6f25af6d0cfb2f89e95f66a1c0"
+          expected_playback_local_sha="8acc573f3f1cd3559e475e8d6da6d77a0ed674e4fcbbfc8856024bba66d832f6"
           tr -d "\\r" < "$playback_local" > "$playback_local.lf"
           mv "$playback_local.lf" "$playback_local"
           echo "$expected_playback_local_sha  $playback_local" | sha256sum -c -
           git -C "$workspace/upstream" apply --check "$playback_local"
           git -C "$workspace/upstream" apply "$playback_local"
+
+          sabr_error="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.10-sabr-error.patch"
+          expected_sabr_error_sha="cdbdd47b2e39f88d0957974ff862d9c4319b299864b063da51ee3ae5bbe5ad12"
+          tr -d "\\r" < "$sabr_error" > "$sabr_error.lf"
+          mv "$sabr_error.lf" "$sabr_error"
+          echo "$expected_sabr_error_sha  $sabr_error" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$sabr_error"
+          git -C "$workspace/upstream" apply "$sabr_error"
 
           nsig_patch="$workspace/patch-input/innertube-rs-v1.2.6-nsig.patch"
           expected_nsig_patch_sha="4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc"
@@ -260,9 +268,18 @@ jobs:
           git -C "$workspace/sabr-probe" apply --check "$structuredclone_patch"
           git -C "$workspace/sabr-probe" apply "$structuredclone_patch"
 
+          startup_no_media="$workspace/patch-input/innertube-rs-v1.2.10-startup-no-media.patch"
+          expected_startup_no_media_sha="858796222a5bfb58d2dae180b78628b8940b0fa00cac2de18bed208a8f444e0a"
+          tr -d "\\r" < "$startup_no_media" > "$startup_no_media.lf"
+          mv "$startup_no_media.lf" "$startup_no_media"
+          echo "$expected_startup_no_media_sha  $startup_no_media" | sha256sum -c -
+          git -C "$workspace/sabr-probe" apply --check "$startup_no_media"
+          git -C "$workspace/sabr-probe" apply "$startup_no_media"
+
           rustc --version
           cargo --version
           cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube-js
+          cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube
           cd "$workspace/upstream"
           cargo test -p yt-core -p yt-app
           cargo build --release
@@ -443,8 +460,11 @@ jobs:
           v1.2.9 labels the bundle-load, interpreter, minter and test-token stages, then
           probes the helper on Windows both with and without a snapshot. These diagnostics
           preserve the error and narrow its source. The build does not prove playback;
-          YouTube must serve an anonymous stream for the selected player format. If SABR
-          still fails, the app displays the resolver error.
+          YouTube must serve an anonymous stream for the selected player format. SABR
+          startup with no playable audio/video now fails when attestation is exhausted or
+          after 60 seconds, and sends its concrete failure through MPV without launching
+          another automatic resolver lookup. This prevents an unbounded loading state; it
+          cannot make YouTube supply media when the anonymous session is refused.
           No Google account login, credentials, or account cookies are used. The SABR
           client may keep public consent state in memory; it is not saved. BotGuard
           snapshots and the n-sig cache stay under portable-data\cache.
@@ -503,7 +523,11 @@ jobs:
           v1.2.9 BotGuard stage-context patch SHA-256:
           41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef
           v1.2.10 local playback gate patch SHA-256:
-          c8fbe9dbe21af2d44630ee56c49bd8518c2d5f6f25af6d0cfb2f89e95f66a1c0
+          8acc573f3f1cd3559e475e8d6da6d77a0ed674e4fcbbfc8856024bba66d832f6
+          v1.2.10 SABR error propagation patch SHA-256:
+          cdbdd47b2e39f88d0957974ff862d9c4319b299864b063da51ee3ae5bbe5ad12
+          v1.2.10 SABR no-media startup bound patch SHA-256:
+          858796222a5bfb58d2dae180b78628b8940b0fa00cac2de18bed208a8f444e0a
           v1.2.10 SponsorBlock event-state patch SHA-256:
           37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3
 
@@ -549,7 +573,12 @@ jobs:
           the remote tracker request from the stream gate: the prior tokio::join!
           waited for tracker.prepare() and stream resolution together, which could
           keep the spinner visible after the resolver logged YouTube's refusal. History
-          remains local. SponsorBlock now consumes timing events instead of app.api.player.
+          remains local. The SABR client now detects when selected audio and video have
+          no playable coverage at the requested playhead, then fails on exhausted
+          attestation or a 60-second startup deadline. That failure is saved in the SABR
+          session, wakes blocked MPV stream readers and is shown without restarting a
+          second resolver lookup. SponsorBlock now consumes timing events instead of
+          app.api.player.
 
           Thumbnails
           ----------
@@ -599,6 +628,7 @@ jobs:
           ----------
           GitHub Actions applies the pinned source patches, runs:
             cargo test --manifest-path sabr-probe/Cargo.toml -p innertube-js
+            cargo test --manifest-path sabr-probe/Cargo.toml -p innertube
             cargo test -p yt-core -p yt-app
             cargo build --release
           then assembles the Windows x86_64 portable ZIP and checks its integrity.
@@ -621,11 +651,13 @@ jobs:
             printf 'v1.2.8 BotGuard launch-directory patch SHA-256: d2126857506173b84b9d7883f175c60de0f4e43510f37f1074a5965dbe162d5c\n'
             printf 'v1.2.9 structuredClone fallback patch SHA-256: 3d7f47610ba79ec62f28ac0180c926060ffd91f343307dad6ab5d05389c02726\n'
             printf 'v1.2.9 BotGuard stage-context patch SHA-256: 41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef\n'
-            printf 'v1.2.10 local playback gate patch SHA-256: c8fbe9dbe21af2d44630ee56c49bd8518c2d5f6f25af6d0cfb2f89e95f66a1c0\n'
+            printf 'v1.2.10 local playback gate patch SHA-256: 8acc573f3f1cd3559e475e8d6da6d77a0ed674e4fcbbfc8856024bba66d832f6\n'
+            printf 'v1.2.10 SABR error propagation patch SHA-256: cdbdd47b2e39f88d0957974ff862d9c4319b299864b063da51ee3ae5bbe5ad12\n'
+            printf 'v1.2.10 SABR no-media startup bound patch SHA-256: 858796222a5bfb58d2dae180b78628b8940b0fa00cac2de18bed208a8f444e0a\n'
             printf 'v1.2.10 SponsorBlock event-state patch SHA-256: 37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
-            printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
-            printf 'v1.2.10 local playback and SponsorBlock patches: applied and compiled\n'
+            printf 'Commands: cargo test -p innertube-js; cargo test -p innertube; cargo test -p yt-core -p yt-app; cargo build --release\n'
+            printf 'v1.2.10 playback, SABR, and SponsorBlock patches: applied and compiled\n'
             printf 'Build/test/package result: PASS\n'
             printf 'Anonymous media result: see Playback-Probe.txt; CI network may be blocked\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"

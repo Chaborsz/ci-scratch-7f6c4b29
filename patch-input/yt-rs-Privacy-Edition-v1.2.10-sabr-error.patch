@@ -1,0 +1,48 @@
+--- a/crates/yt-app/src/player/mod.rs
++++ b/crates/yt-app/src/player/mod.rs
+@@ -103,6 +103,13 @@
+         }
+     }
+ 
++    fn failure(&self) -> Option<String> {
++        match self {
++            Self::Vod(vod) => vod.failure().map(|error| error.to_string()),
++            Self::Live(_) => None,
++        }
++    }
++
+     fn track(&self, video: bool, start_ms: i64) -> Box<dyn SegmentSource> {
+         match self {
+             Self::Vod(vod) => Box::new(vod.track(video, start_ms)),
+@@ -983,9 +990,14 @@
+                 reason: EndReason::Error,
+                 error,
+             } => {
+-                self.emit(PlayerEvent::Error(
+-                    error.unwrap_or_else(|| "playback failed".into()),
+-                ));
++                let error = self
++                    .sabr
++                    .borrow()
++                    .as_ref()
++                    .and_then(SabrSession::failure)
++                    .or(error)
++                    .unwrap_or_else(|| "playback failed".into());
++                self.emit(PlayerEvent::Error(error));
+             }
+             Event::Log {
+                 level,
+@@ -1080,7 +1092,12 @@
+                         return;
+                     }
+                     // A stream that can't be read ends like one at its end.
+-                    match protocol::take_failure() {
++                    match protocol::take_failure().or_else(|| {
++                        self.sabr
++                            .borrow()
++                            .as_ref()
++                            .and_then(SabrSession::failure)
++                    }) {
+                         Some(error) => PlayerEvent::Error(error),
+                         None => PlayerEvent::Ended,
+                     }
