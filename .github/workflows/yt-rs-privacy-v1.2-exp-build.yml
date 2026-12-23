@@ -81,12 +81,20 @@ jobs:
         shell: pwsh
         run: |
           $botguardPatch = Join-Path $env:GITHUB_WORKSPACE "patch-input\rustypipe-botguard-v1.2.9-stage-context.patch"
+          $patchText = [System.IO.File]::ReadAllText($botguardPatch)
+          $crlf = ([char]13).ToString() + ([char]10).ToString()
+          $lf = ([char]10).ToString()
+          $patchText = $patchText.Replace($crlf, $lf)
+          [System.IO.File]::WriteAllText($botguardPatch, $patchText, [System.Text.UTF8Encoding]::new($false))
           $expectedBotguardPatchSha = "41f5d446f2cfe7c80515020106feedef6e9cf37098a442b614fe2401cc29c7ef"
           $actualBotguardPatchSha = (Get-FileHash -Path $botguardPatch -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualBotguardPatchSha -ne $expectedBotguardPatchSha) {
             throw "BotGuard stage-context patch hash mismatch: $actualBotguardPatchSha"
           }
           $botguard = Join-Path $env:GITHUB_WORKSPACE "botguard"
+          git -C $botguard config core.autocrlf false
+          git -C $botguard config core.eol lf
+          git -C $botguard checkout-index --all --force
           git -C $botguard apply --check $botguardPatch
           if ($LASTEXITCODE -ne 0) { throw "BotGuard stage-context patch does not apply" }
           git -C $botguard apply $botguardPatch
