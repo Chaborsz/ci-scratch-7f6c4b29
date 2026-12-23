@@ -173,6 +173,9 @@ jobs:
           tr -d "\\r" < "$ejs_compat" > "$ejs_compat.lf"
           mv "$ejs_compat.lf" "$ejs_compat"
           echo "$expected_ejs_compat_sha  $ejs_compat" | sha256sum -c -
+          # Windows checkout can materialize both Rust files with CRLF.
+          compat_rs="$workspace/sabr-probe/crates/innertube-js/src/lib.rs"
+          sed -i 's/\r$//' "$compat_rs"
           git -C "$workspace/sabr-probe" apply --check "$ejs_compat"
           git -C "$workspace/sabr-probe" apply "$ejs_compat"
 
