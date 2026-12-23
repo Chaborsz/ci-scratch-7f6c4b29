@@ -1,0 +1,43 @@
+diff --git a/crates/innertube/src/client/player.rs b/crates/innertube/src/client/player.rs
+--- a/crates/innertube/src/client/player.rs
++++ b/crates/innertube/src/client/player.rs
+@@ -271,10 +271,12 @@
+     /// (IT-005), and the SABR session behind it is ready, where a session provisioned by a
+     /// `player()` POST cold-starts. Returns `None` when the page embeds no streamable
+     /// response (age-gated, login-required, or a non-WEB page), so the caller can fall back
+-    /// to a `player()` POST.
++    /// to a `player()` POST. A parsed SSR response whose playability is not `OK` is also
++    /// rejected here; the caller can retry it with a page-bound PO token.
+     pub fn from_watch_html(html: &str) -> Option<PlayerResponse> {
+         let json = extract_json_object_after(html, "ytInitialPlayerResponse =")?;
+-        PlayerResponse::parse(&json).ok()
++        let player = PlayerResponse::parse(&json).ok()?;
++        player.playability.is_ok().then_some(player)
+     }
+ 
+     /// Parse the JSON body of a `player()` response.
+@@ -463,6 +465,24 @@
+         assert!(pr.is_low_latency_live_stream);
+         assert!(pr.live_chunk_readahead.is_some());
+     }
++
++    #[test]
++    fn blocked_ssr_response_falls_back_to_the_attested_player_post() {
++        let html = r#"ytInitialPlayerResponse = {
++            "playabilityStatus": {
++                "status": "LOGIN_REQUIRED",
++                "reason": "Sign in to confirm you’re not a bot"
++            },
++            "streamingData": {
++                "serverAbrStreamingUrl": "https://example.invalid/sabr",
++                "adaptiveFormats": []
++            }
++        };"#;
++        let json = extract_json_object_after(html, "ytInitialPlayerResponse =").expect("embedded JSON");
++        let ssr = PlayerResponse::parse(&json).expect("a syntactically valid blocked response");
++        assert!(!ssr.playability.is_ok());
++        assert!(PlayerResponse::from_watch_html(html).is_none());
++    }
+ }
+ 
+ #[derive(Deserialize)]

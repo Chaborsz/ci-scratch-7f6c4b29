@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.10 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.11 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v1210-exp-windows
+  group: ytrs-privacy-v1211-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -281,6 +281,17 @@ jobs:
           git -C "$workspace/sabr-probe" apply --check "$startup_no_media"
           git -C "$workspace/sabr-probe" apply "$startup_no_media"
 
+          ssr_playability="$workspace/patch-input/innertube-rs-v1.2.11-ssr-playability-fallback.patch"
+          expected_ssr_playability_sha="50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1"
+          tr -d "\\r" < "$ssr_playability" > "$ssr_playability.lf"
+          mv "$ssr_playability.lf" "$ssr_playability"
+          echo "$expected_ssr_playability_sha  $ssr_playability" | sha256sum -c -
+          # Reject blocked SSR data and let bootstrap use the page-bound PO-token POST.
+          player_rs="$workspace/sabr-probe/crates/innertube/src/client/player.rs"
+          sed -i 's/\r$//' "$player_rs"
+          git -C "$workspace/sabr-probe" apply --check "$ssr_playability"
+          git -C "$workspace/sabr-probe" apply "$ssr_playability"
+
           rustc --version
           cargo --version
           cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube-js
@@ -373,7 +384,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -432,7 +443,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.10 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.11 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -470,6 +481,12 @@ jobs:
           after 60 seconds, and sends its concrete failure through MPV without launching
           another automatic resolver lookup. This prevents an unbounded loading state; it
           cannot make YouTube supply media when the anonymous session is refused.
+          v1.2.11 fixes a separate early-return path: a watch page can contain valid JSON
+          with LOGIN_REQUIRED and a SABR URL. The previous parser accepted that response
+          and skipped the later page-bound player POST. v1.2.11 rejects any SSR response
+          whose playability status is not OK, so bootstrap continues to the anonymous
+          PO-token player POST. A regression test covers that blocked SSR case. The CI
+          playback probe must still show media bytes before this is considered a fix.
           No Google account login, credentials, or account cookies are used. The SABR
           client may keep public consent state in memory; it is not saved. BotGuard
           snapshots and the n-sig cache stay under portable-data\cache.
@@ -498,7 +515,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.10 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.11 EXP — focused source audit
 
           Base
           ----
@@ -535,6 +552,8 @@ jobs:
           858796222a5bfb58d2dae180b78628b8940b0fa00cac2de18bed208a8f444e0a
           v1.2.10 SponsorBlock event-state patch SHA-256:
           37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3
+          v1.2.11 SSR playability fallback patch SHA-256:
+          50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1
 
           Account isolation
           -----------------
@@ -584,6 +603,13 @@ jobs:
           session, wakes blocked MPV stream readers and is shown without restarting a
           second resolver lookup. SponsorBlock now consumes timing events instead of
           app.api.player.
+          The pinned innertube-rs SSR parser previously accepted syntactically valid watch
+          page JSON with `playabilityStatus=LOGIN_REQUIRED` if it also contained
+          `streamingData`, then bootstrap returned before its page-bound PO-token player
+          POST. v1.2.11 makes `from_watch_html()` return no SSR response unless playability
+          is OK. Existing bootstrap then attempts the anonymous attested player POST.
+          A regression test proves the blocked SSR response is rejected; only the SABR
+          playback probe can verify whether YouTube returns actual media.
 
           Thumbnails
           ----------
@@ -642,7 +668,7 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.10 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.11 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
@@ -660,9 +686,10 @@ jobs:
             printf 'v1.2.10 SABR error propagation patch SHA-256: cdbdd47b2e39f88d0957974ff862d9c4319b299864b063da51ee3ae5bbe5ad12\n'
             printf 'v1.2.10 SABR no-media startup bound patch SHA-256: 858796222a5bfb58d2dae180b78628b8940b0fa00cac2de18bed208a8f444e0a\n'
             printf 'v1.2.10 SponsorBlock event-state patch SHA-256: 37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3\n'
+            printf 'v1.2.11 SSR playability fallback patch SHA-256: 50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p innertube; cargo test -p yt-core -p yt-app; cargo build --release\n'
-            printf 'v1.2.10 playback, SABR, and SponsorBlock patches: applied and compiled\n'
+            printf 'v1.2.11 SSR fallback plus v1.2.10 playback, SABR, and SponsorBlock patches: applied and compiled\n'
             printf 'Build/test/package result: PASS\n'
             printf 'Anonymous media result: see Playback-Probe.txt; CI network may be blocked\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
@@ -680,9 +707,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.10-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.11-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30
