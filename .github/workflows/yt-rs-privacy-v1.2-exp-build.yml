@@ -273,6 +273,11 @@ jobs:
           tr -d "\\r" < "$startup_no_media" > "$startup_no_media.lf"
           mv "$startup_no_media.lf" "$startup_no_media"
           echo "$expected_startup_no_media_sha  $startup_no_media" | sha256sum -c -
+          # Git for Windows can check out these files as CRLF; the pinned patch is LF.
+          # Normalize only the two files touched by the startup timeout patch.
+          bootstrap_rs="$workspace/sabr-probe/crates/innertube/src/bootstrap.rs"
+          segment_vod_rs="$workspace/sabr-probe/crates/innertube/src/segment_vod.rs"
+          sed -i 's/\r$//' "$bootstrap_rs" "$segment_vod_rs"
           git -C "$workspace/sabr-probe" apply --check "$startup_no_media"
           git -C "$workspace/sabr-probe" apply "$startup_no_media"
 
