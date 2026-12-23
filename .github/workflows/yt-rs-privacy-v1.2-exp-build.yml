@@ -169,7 +169,7 @@ jobs:
           git -C "$workspace/sabr-probe" apply "$nsig_patch"
 
           ejs_compat="$workspace/patch-input/innertube-rs-v1.2.7-ejs-compat.patch"
-          expected_ejs_compat_sha="c5eb21edc441e7fdd9cb2fa67576455999382e74f0557ca46d22f4be500cda57"
+          expected_ejs_compat_sha="db03291486efc463eac5f06f6e6a860bedbd93c60358b2d6be9f7a7a0cb91464"
           tr -d "\\r" < "$ejs_compat" > "$ejs_compat.lf"
           mv "$ejs_compat.lf" "$ejs_compat"
           echo "$expected_ejs_compat_sha  $ejs_compat" | sha256sum -c -
@@ -407,7 +407,7 @@ jobs:
           yt-dlp ejs 0.9.0 lib SHA-256:
           4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87
           v1.2.7 ejs namespace compatibility patch SHA-256:
-          c5eb21edc441e7fdd9cb2fa67576455999382e74f0557ca46d22f4be500cda57
+          db03291486efc463eac5f06f6e6a860bedbd93c60358b2d6be9f7a7a0cb91464
 
           Account isolation
           -----------------
@@ -509,7 +509,7 @@ jobs:
             printf 'v1.2.6 n-sig matcher patch SHA-256: 4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc\n'
             printf 'yt-dlp ejs 0.9.0 core SHA-256: e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4\n'
             printf 'yt-dlp ejs 0.9.0 lib SHA-256: 4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87\n'
-            printf 'v1.2.7 ejs namespace compatibility patch SHA-256: c5eb21edc441e7fdd9cb2fa67576455999382e74f0557ca46d22f4be500cda57\n'
+            printf 'v1.2.7 ejs namespace compatibility patch SHA-256: db03291486efc463eac5f06f6e6a860bedbd93c60358b2d6be9f7a7a0cb91464\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
