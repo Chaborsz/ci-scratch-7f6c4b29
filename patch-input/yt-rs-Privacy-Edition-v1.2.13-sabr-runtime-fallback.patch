@@ -1,0 +1,183 @@
+diff --git a/crates/yt-app/src/playback.rs b/crates/yt-app/src/playback.rs
+--- a/crates/yt-app/src/playback.rs
++++ b/crates/yt-app/src/playback.rs
+@@ -28,6 +28,8 @@
+     /// The video whose streams were already looked up again, so it only
+     /// happens once.
+     static RECOVERED: RefCell<Option<String>> = const { RefCell::new(None) };
++    /// Prevents overlapping anonymous SABR fallbacks for one video.
++    static SABR_ATTEMPTED: RefCell<Option<String>> = const { RefCell::new(None) };
+     /// The video started for the watch page (playing, loading or ended).
+     static SHOWN: RefCell<Option<String>> = const { RefCell::new(None) };
+     /// A video can emit FileLoaded again after a quality change. Record only
+@@ -70,6 +72,10 @@
+     app.player.set_stable_volume(settings.stable_volume);
+     app.player.connect(|event, state| match event {
+         PlayerEvent::AudioFailed => recover(state, "the audio"),
++        PlayerEvent::Error(message) if state.quality.as_deref() == Some("SABR") => {
++            tracing::warn!(video_id = state.video_id.as_deref().unwrap_or("unknown"), error = %message, "anonymous SABR playback failed");
++            failed(&format!("Anonymous SABR playback failed: {message}"), None)
++        }
+         PlayerEvent::Error(_) => recover(state, "the video"),
+         PlayerEvent::Loaded => {
+             let current = CURRENT.with(|video| video.borrow().clone());
+@@ -136,6 +142,12 @@
+     };
+     let already = RECOVERED.with(|r| r.borrow().as_deref() == Some(video_id.as_str()));
+     if already {
++        if what == "the video" {
++            // A freshly resolved direct URL failed too. Switch transport instead of
++            // performing another identical resolver retry.
++            recover_with_sabr(video_id, state.position, GENERATION.with(Cell::get));
++            return;
++        }
+         // The fresh streams failed too.
+         let app = app();
+         if what == "the audio" {
+@@ -153,6 +165,7 @@
+         "player.fallback",
+         &json!({ "video_id": video_id, "position": position }),
+     );
++    let retry_video = what == "the video";
+     runtime::spawn_local(async move {
+         let app = app();
+         let streams = app.streams.clone();
+@@ -163,6 +176,10 @@
+         }
+         match lookup {
+             Ok(streams) => load(&video_id, &streams, position, generation).await,
++            Err(e) if retry_video => {
++                tracing::warn!(video_id, error = %e, "fresh direct lookup failed; trying anonymous SABR");
++                recover_with_sabr(video_id, position, generation);
++            }
+             Err(e) => failed(&e.to_string(), None),
+         }
+     });
+@@ -211,6 +228,7 @@
+         g.get()
+     });
+     RECOVERED.with(|r| r.borrow_mut().take());
++    SABR_ATTEMPTED.with(|r| r.borrow_mut().take());
+     app.player.stop();
+     CURRENT.with(|c| *c.borrow_mut() = Some(video.clone()));
+     app.ext
+@@ -326,6 +344,47 @@
+     }
+ }
+ 
++/// Retries a direct MPV failure through the anonymous SABR/UMP transport.
++fn recover_with_sabr(video_id: String, position: f64, generation: u64) {
++    let already = SABR_ATTEMPTED.with(|attempted| {
++        let mut attempted = attempted.borrow_mut();
++        if attempted.as_deref() == Some(video_id.as_str()) {
++            true
++        } else {
++            *attempted = Some(video_id.clone());
++            false
++        }
++    });
++    if already {
++        return;
++    }
++    let title = CURRENT
++        .with(|video| video.borrow().clone())
++        .filter(|video| video.id == video_id)
++        .and_then(|video| (!video.title.is_empty()).then_some(video.title));
++    runtime::spawn_local(async move {
++        let id = video_id.clone();
++        let playback = runtime::background(async move {
++            crate::sabr::open(&id, position).await
++        })
++        .await;
++        if GENERATION.with(Cell::get) != generation {
++            return;
++        }
++        match playback {
++            Ok(playback) => {
++                if let Err(error) = app().player.load_sabr(&video_id, title, playback, position) {
++                    failed(&format!("Could not start anonymous SABR playback: {error}"), None);
++                }
++            }
++            Err(error) => {
++                tracing::error!(video_id, error = %error, "anonymous SABR fallback failed after direct playback error");
++                failed(&format!("Direct playback and anonymous SABR both failed: {error}"), None);
++            }
++        }
++    });
++}
++
+ /// Hands the streams to the player once YouTube serves them: with a
+ /// pre-roll ad it holds them back for a few seconds (see
+ /// `yt_core::streams::preroll`), which `player.waiting` announces.
+@@ -346,7 +405,29 @@
+     }
+     if let Err(e) = app().player.load(video_id, streams, start) {
+         failed(&format!("mpv could not play the video: {e}"), None);
+-    }
++        return;
++    }
++
++    // A direct URL can be accepted by the resolver but never produce a playable
++    // MPV stream. Switch transport after a bounded startup window instead of
++    // leaving the watch page in Loading forever.
++    let id = video_id.to_owned();
++    glib::timeout_add_local_once(std::time::Duration::from_secs(20), move || {
++        if GENERATION.with(Cell::get) != generation {
++            return;
++        }
++        let state = app().player.state();
++        if state.video_id.as_deref() != Some(id.as_str())
++            || state.paused
++            || state.ended
++            || state.quality.as_deref() == Some("SABR")
++            || state.position > start + 0.75
++        {
++            return;
++        }
++        tracing::warn!(video_id = id, "direct playback did not advance within 20 seconds; switching to anonymous SABR/UMP");
++        recover_with_sabr(id, state.position, generation);
++    });
+ }
+ 
+ #[yt_export::export("playback")]
+diff --git a/crates/yt-app/src/player/mod.rs b/crates/yt-app/src/player/mod.rs
+--- a/crates/yt-app/src/player/mod.rs
++++ b/crates/yt-app/src/player/mod.rs
+@@ -850,6 +850,9 @@
+                     if self.seeking.get() || state.video_id.is_none() {
+                         return;
+                     }
++                    if let Some(session) = self.sabr.borrow().as_ref() {
++                        session.set_playhead_ms((position.max(0.0) * 1000.0) as i64);
++                    }
+                     state.position = position;
+                     state.live = self.live_window();
+                     PlayerEvent::Position(position)
+diff --git a/crates/yt-core/src/innertube.rs b/crates/yt-core/src/innertube.rs
+--- a/crates/yt-core/src/innertube.rs
++++ b/crates/yt-core/src/innertube.rs
+@@ -208,7 +208,11 @@
+             ))
+             .header(reqwest::header::USER_AGENT, client.user_agent)
+             .header(reqwest::header::ORIGIN, "https://www.youtube.com")
+-            .header(reqwest::header::REFERER, "https://www.youtube.com/tv")
++            .header(reqwest::header::REFERER, "https://www.youtube.com/")
++            .header("sec-fetch-site", "same-origin")
++            .header("sec-fetch-mode", "same-origin")
++            .header("sec-fetch-dest", "empty")
++            .header("X-Youtube-Bootstrap-Logged-In", "false")
+             .header("X-Youtube-Client-Name", CLIENT_NAME_ID)
+             .header("X-Youtube-Client-Version", client.version)
+             .json(body)
+@@ -233,6 +237,11 @@
+             ))
+             .header(reqwest::header::USER_AGENT, WEB_USER_AGENT)
+             .header(reqwest::header::ORIGIN, "https://www.youtube.com")
++            .header(reqwest::header::REFERER, "https://www.youtube.com/")
++            .header("sec-fetch-site", "same-origin")
++            .header("sec-fetch-mode", "same-origin")
++            .header("sec-fetch-dest", "empty")
++            .header("X-Youtube-Bootstrap-Logged-In", "false")
+             .header("X-Youtube-Client-Name", WEB_CLIENT_NAME_ID)
+             .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
+             .json(&body)

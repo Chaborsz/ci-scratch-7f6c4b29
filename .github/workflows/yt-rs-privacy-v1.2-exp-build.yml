@@ -1,4 +1,4 @@
-name: yt-rs Privacy Edition v1.2.12 EXP — Windows x64
+name: yt-rs Privacy Edition v1.2.13 EXP — Windows x64
 on:
   push:
     branches:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ytrs-privacy-v1212-exp-windows
+  group: ytrs-privacy-v1213-exp-windows
   cancel-in-progress: true
 
 jobs:
@@ -236,6 +236,14 @@ jobs:
           git -C "$workspace/upstream" apply --check "$sabr_error"
           git -C "$workspace/upstream" apply "$sabr_error"
 
+          sabr_runtime="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.13-sabr-runtime-fallback.patch"
+          expected_sabr_runtime_sha="e414469826cd452204ff92d65f5b5a4d36c6998384dffc5721d691ded47f2846"
+          tr -d "\\r" < "$sabr_runtime" > "$sabr_runtime.lf"
+          mv "$sabr_runtime.lf" "$sabr_runtime"
+          echo "$expected_sabr_runtime_sha  $sabr_runtime" | sha256sum -c -
+          git -C "$workspace/upstream" apply --check "$sabr_runtime"
+          git -C "$workspace/upstream" apply "$sabr_runtime"
+
           nsig_patch="$workspace/patch-input/innertube-rs-v1.2.6-nsig.patch"
           expected_nsig_patch_sha="4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc"
           tr -d "\\r" < "$nsig_patch" > "$nsig_patch.lf"
@@ -304,6 +312,16 @@ jobs:
           git -C "$workspace/sabr-probe" apply --check "$po_token_patch"
           git -C "$workspace/sabr-probe" apply "$po_token_patch"
 
+          fetch_metadata="$workspace/patch-input/innertube-rs-v1.2.13-fetch-metadata-headers.patch"
+          expected_fetch_metadata_sha="8fa7b8beb505350b4868a6fd84e31354a2fab86ae75d4dbf17fe61bc427a3350"
+          tr -d "\\r" < "$fetch_metadata" > "$fetch_metadata.lf"
+          mv "$fetch_metadata.lf" "$fetch_metadata"
+          echo "$expected_fetch_metadata_sha  $fetch_metadata" | sha256sum -c -
+          session_rs="$workspace/sabr-probe/crates/innertube/src/client/session.rs"
+          sed -i 's/\r$//' "$session_rs"
+          git -C "$workspace/sabr-probe" apply --check "$fetch_metadata"
+          git -C "$workspace/sabr-probe" apply "$fetch_metadata"
+
           rustc --version
           cargo --version
           cargo test --manifest-path "$workspace/sabr-probe/Cargo.toml" -p innertube-js
@@ -364,7 +382,7 @@ jobs:
           {
             printf 'yt-rs direct-stream probe\n'
             cat "$workspace/direct-playback-probe.txt"
-            printf '\nReference Rust SABR/UMP probe (not yet integrated into yt-rs)\n'
+            printf '\nRust SABR/UMP API probe (same library wired to yt-rs; GUI/MPV not exercised)\n'
             cat "$probe_log"
           } > "$workspace/playback-probe.txt"
           cat "$probe_log"
@@ -383,7 +401,7 @@ jobs:
             else
               printf 'No direct-stream output was produced.\n'
             fi
-            printf '\nRust SABR/UMP reference library probe\n'
+            printf '\nRust SABR/UMP API probe (same library wired to yt-rs; GUI/MPV not exercised)\n'
             if [ -s "$workspace/sabr-playback-probe.txt" ]; then
               cat "$workspace/sabr-playback-probe.txt"
             else
@@ -397,7 +415,7 @@ jobs:
           set -euo pipefail
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           input="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH"
-          name="yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64"
+          name="yt-rs-Privacy-Edition-v1.2.13-EXP-Windows-x86_64"
           dist="$workspace/dist/$name"
           prefix="$MINGW_PREFIX"
 
@@ -456,7 +474,7 @@ jobs:
           BAT
 
           cat > "$dist/Privacy-Edition-README.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.12 EXP — Windows x86_64 portable build
+          yt-rs Privacy Edition v1.2.13 EXP — Windows x86_64 portable build
 
           Start the app with Start-yt-rs-Privacy.bat. No installer, administrator
           rights, Rust toolchain, or separate GTK/mpv installation is needed.
@@ -535,7 +553,7 @@ jobs:
           EOF
 
           cat > "$dist/Privacy-Edition-Audit.txt" <<'EOF'
-          yt-rs Privacy Edition v1.2.12 EXP — focused source audit
+          yt-rs Privacy Edition v1.2.13 EXP — focused source audit
 
           Base
           ----
@@ -576,6 +594,10 @@ jobs:
           50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1
           v1.2.12 PO-token propagation patch SHA-256:
           73aeb5a9c4ccaef6f47039dae4ff0d6e3b11327b3dd26ebe9137b8308be8b4cf
+          v1.2.13 FreeTube-style request metadata and SABR runtime fallback patch SHA-256:
+          e414469826cd452204ff92d65f5b5a4d36c6998384dffc5721d691ded47f2846
+          v1.2.13 innertube-rs fetch metadata patch SHA-256:
+          8fa7b8beb505350b4868a6fd84e31354a2fab86ae75d4dbf17fe61bc427a3350
 
           Account isolation
           -----------------
@@ -636,7 +658,12 @@ jobs:
           send `player()` without `serviceIntegrityDimensions.poToken`. Provider errors
           now stop bootstrap with a typed pot-token error. An added request-body test
           checks the token field, and the probe enables debug logging to expose the native
-          attestation phases without logging token contents.
+          attestation phases without logging token contents. v1.2.13 now sends the same-origin Fetch Metadata, referer and `X-Youtube-Bootstrap-Logged-In: false`
+          headers that FreeTube applies to anonymous InnerTube requests. It applies them
+          to both yt-core's direct clients and the app's pinned SABR client. MPV's
+          playhead now advances the SABR fetch window. A direct stream that makes no
+          startup progress for 20 seconds falls back to SABR, and SABR errors are shown
+          directly rather than entering a second direct-URL recovery loop.
 
           Thumbnails
           ----------
@@ -695,7 +722,7 @@ jobs:
           EOF
 
           {
-            printf 'yt-rs Privacy Edition v1.2.12 EXP — Windows CI validation\n'
+            printf 'yt-rs Privacy Edition v1.2.13 EXP — Windows CI validation\n'
             printf 'Upstream commit: 5ea47a240c2b1d7635145cbd8a84cf53263030bc\n'
             printf 'Base patch SHA-256: 16c4f5ca4a03dd8fa8b9dedc5d324a76eecaec7d4172fa8bbe222314b76cb395\n'
             printf 'v1.2.3 patch SHA-256: 41611dc1e8953c6d3b7942188fa6dabc1f00be0a2564409223a16db06e4964d9\n'
@@ -715,9 +742,11 @@ jobs:
             printf 'v1.2.10 SponsorBlock event-state patch SHA-256: 37dc34d58ddedfccd7afea03b83acd0aaa480d44e01fe4092ad6e18254f9e7e3\n'
             printf 'v1.2.11 SSR playability fallback patch SHA-256: 50fe955f780f300bba2b02635be3aeb41ee5e7fc63173f4ec87c115bf1a460d1\n'
             printf 'v1.2.12 PO-token propagation patch SHA-256: 73aeb5a9c4ccaef6f47039dae4ff0d6e3b11327b3dd26ebe9137b8308be8b4cf\n'
+            printf 'v1.2.13 FreeTube-style request metadata + SABR runtime patch SHA-256: e414469826cd452204ff92d65f5b5a4d36c6998384dffc5721d691ded47f2846\n'
+            printf 'v1.2.13 innertube-rs fetch metadata patch SHA-256: 8fa7b8beb505350b4868a6fd84e31354a2fab86ae75d4dbf17fe61bc427a3350\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p innertube; cargo test -p yt-core -p yt-app; cargo build --release\n'
-            printf 'v1.2.12 PO-token propagation plus v1.2.11 SSR and v1.2.10 playback/SABR patches: applied and compiled\n'
+            printf 'v1.2.13 FreeTube-style headers, startup fallback, SABR error routing and playhead updates applied and compiled\n'
             printf 'Build/test/package result: PASS\n'
             printf 'Anonymous media result: see Playback-Probe.txt; CI network may be blocked\n'
             printf 'Built (UTC): %s\n' "$(date -u +'%Y-%m-%d %H:%M:%S')"
@@ -735,9 +764,9 @@ jobs:
       - name: Upload portable build
         uses: actions/upload-artifact@v4
         with:
-          name: yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64
+          name: yt-rs-Privacy-Edition-v1.2.13-EXP-Windows-x86_64
           path: |
-            yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64.zip
-            yt-rs-Privacy-Edition-v1.2.12-EXP-Windows-x86_64.zip.sha256
+            yt-rs-Privacy-Edition-v1.2.13-EXP-Windows-x86_64.zip
+            yt-rs-Privacy-Edition-v1.2.13-EXP-Windows-x86_64.zip.sha256
           if-no-files-found: error
           retention-days: 30

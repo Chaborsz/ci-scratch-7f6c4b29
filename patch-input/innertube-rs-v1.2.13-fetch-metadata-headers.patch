@@ -1,0 +1,122 @@
+diff --git a/crates/innertube/src/client/session.rs b/crates/innertube/src/client/session.rs
+--- a/crates/innertube/src/client/session.rs
++++ b/crates/innertube/src/client/session.rs
+@@ -6,7 +6,40 @@
+ /// The reference client's SPA-navigation POST. It sends `{context, playerRequest,
+ /// watchNextRequest}` and gets a two-element array `[{playerResponse, ...},
+ /// {watchNextResponse, ...}]`. A click issues no `/player` call (IT-006).
+-const GET_WATCH_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/get_watch?prettyPrint=false";
++const GET_WATCH_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/get_watch?prettyPrint=false";
++
++/// Match the same-origin fetch headers FreeTube sets for YouTube InnerTube calls.
++/// reqwest does not synthesize Fetch Metadata headers, and YouTube can classify a
++/// headerless anonymous /player request differently from a browser session.
++fn web_innertube_headers(rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
++    rb.header("origin", "https://www.youtube.com")
++        .header("referer", "https://www.youtube.com/")
++        .header("sec-fetch-site", "same-origin")
++        .header("sec-fetch-mode", "same-origin")
++        .header("sec-fetch-dest", "empty")
++        .header("x-youtube-bootstrap-logged-in", "false")
++}
++
++#[cfg(test)]
++mod web_innertube_headers_tests {
++    use super::*;
++
++    #[test]
++    fn anonymous_inner_tube_requests_match_browser_fetch_headers() {
++        let request = web_innertube_headers(
++            reqwest::Client::new().post("https://www.youtube.com/youtubei/v1/player"),
++        )
++        .build()
++        .expect("request headers are valid");
++        let headers = request.headers();
++        assert_eq!(headers["origin"], "https://www.youtube.com");
++        assert_eq!(headers["referer"], "https://www.youtube.com/");
++        assert_eq!(headers["sec-fetch-site"], "same-origin");
++        assert_eq!(headers["sec-fetch-mode"], "same-origin");
++        assert_eq!(headers["sec-fetch-dest"], "empty");
++        assert_eq!(headers["x-youtube-bootstrap-logged-in"], "false");
++    }
++}
+ 
+ /// A channel content tab, selected via channel-independent `browse` params.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -233,14 +266,13 @@
+         if let Some(cfg) = self.page_config.lock().unwrap().as_ref() {
+             add_config_info(&mut body, cfg);
+         }
+-        let rb = self
+-            .http
+-            .post(&url)
+-            .header("x-youtube-client-name", self.client.client_name_id.to_string())
+-            .header("x-youtube-client-version", &self.client.client_version)
+-            .header("origin", "https://www.youtube.com")
+-            .header("referer", "https://www.youtube.com/")
+-            .json(&body);
++        let rb = web_innertube_headers(
++            self.http
++                .post(&url)
++                .header("x-youtube-client-name", self.client.client_name_id.to_string())
++                .header("x-youtube-client-version", &self.client.client_version),
++        )
++        .json(&body);
+         let resp = self.with_auth(rb).send().await?;
+         let status = resp.status().as_u16();
+         let text = resp.error_for_status()?.text().await?;
+@@ -951,16 +983,16 @@
+     /// Fetch the raw JSON body of the `player()` response for `video_id`.
+     pub async fn player_raw(&self, video_id: &str, opts: &PlayerOptions<'_>) -> Result<String, Error> {
+         let body = player_request_body(video_id, &self.client, opts);
+-        let resp = self
+-            .http
+-            .post(PLAYER_ENDPOINT)
+-            .header("x-youtube-client-name", self.client.client_name_id.to_string())
+-            .header("x-youtube-client-version", &self.client.client_version)
+-            .header("user-agent", &self.client.user_agent)
+-            .header("origin", "https://www.youtube.com")
+-            .json(&body)
+-            .send()
+-            .await?;
++        let resp = web_innertube_headers(
++            self.http
++                .post(PLAYER_ENDPOINT)
++                .header("x-youtube-client-name", self.client.client_name_id.to_string())
++                .header("x-youtube-client-version", &self.client.client_version)
++                .header("user-agent", &self.client.user_agent),
++        )
++        .json(&body)
++        .send()
++        .await?;
+         let status = resp.status().as_u16();
+         let text = resp.error_for_status()?.text().await?;
+         if dump::enabled() {
+@@ -992,16 +1024,16 @@
+         opts: &PlayerOptions<'_>,
+     ) -> Result<GetWatchResponse, Error> {
+         let body = get_watch_request_body(video_id, &self.client, opts);
+-        let resp = self
+-            .http
+-            .post(GET_WATCH_ENDPOINT)
+-            .header("x-youtube-client-name", self.client.client_name_id.to_string())
+-            .header("x-youtube-client-version", &self.client.client_version)
+-            .header("user-agent", &self.client.user_agent)
+-            .header("origin", "https://www.youtube.com")
+-            .json(&body)
+-            .send()
+-            .await?;
++        let resp = web_innertube_headers(
++            self.http
++                .post(GET_WATCH_ENDPOINT)
++                .header("x-youtube-client-name", self.client.client_name_id.to_string())
++                .header("x-youtube-client-version", &self.client.client_version)
++                .header("user-agent", &self.client.user_agent),
++        )
++        .json(&body)
++        .send()
++        .await?;
+         let status = resp.status().as_u16();
+         let text = resp.error_for_status()?.text().await?;
+         if dump::enabled() {
+
