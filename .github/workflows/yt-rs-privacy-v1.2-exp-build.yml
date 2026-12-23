@@ -155,6 +155,9 @@ jobs:
           unzip -tq "$archive"
           unzip -q "$archive" -d "$workspace/build-input/unpacked"
           sponsor_patch="$workspace/patch-input/sponsorblock-v1.2.10-event-state.patch"
+          # Windows checkout may materialize patch files with CRLF; hash and apply canonical LF bytes.
+          tr -d "\r" < "$sponsor_patch" > "$sponsor_patch.lf"
+          mv "$sponsor_patch.lf" "$sponsor_patch"
           expected_sponsor_sha="a2ca180dc790178883a53f4286cae9ee013b1287370818faf79732ea3db32b11"
           echo "$expected_sponsor_sha  $sponsor_patch" | sha256sum -c -
           git -C "$workspace" apply --check "$sponsor_patch"
