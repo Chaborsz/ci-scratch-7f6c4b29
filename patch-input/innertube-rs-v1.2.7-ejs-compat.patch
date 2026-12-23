@@ -1,0 +1,10 @@
+diff --git a/crates/innertube-js/src/lib.rs b/crates/innertube-js/src/lib.rs
+--- a/crates/innertube-js/src/lib.rs
++++ b/crates/innertube-js/src/lib.rs
+@@ -240,3 +240,5 @@
+ fn solver_setup() -> String {
+-    format!("{SOLVER_LIB}\nObject.assign(globalThis, lib);\n{SOLVER_CORE}\n")
++    format!(
++        "{SOLVER_LIB}\nObject.assign(globalThis, lib.lib ?? lib);\n{SOLVER_CORE}\nglobalThis.jsc = jsc.default ?? jsc;\n"
++    )
+ }
