@@ -156,7 +156,7 @@ jobs:
           git -C "$workspace/upstream" apply "$followup_v126"
 
           botguard_cwd="$workspace/patch-input/yt-rs-Privacy-Edition-v1.2.8-botguard-cwd.patch"
-          expected_botguard_cwd_sha="b4157023ff528623b5deecd24a7aa027a6289e73db2aa5d2da45fc033c2595ee"
+          expected_botguard_cwd_sha="d2126857506173b84b9d7883f175c60de0f4e43510f37f1074a5965dbe162d5c"
           tr -d "\\r" < "$botguard_cwd" > "$botguard_cwd.lf"
           mv "$botguard_cwd.lf" "$botguard_cwd"
           echo "$expected_botguard_cwd_sha  $botguard_cwd" | sha256sum -c -
@@ -363,9 +363,9 @@ jobs:
           `lib.lib` and `jsc.default`, then resolves bundled `meriyah` through
           `globalThis.require`. The unit test evaluates this same solver setup. Both
           JavaScript bundles are pinned by SHA-256 in the build workflow. This targets the
-          observed dynamic-require failure; YouTube
-          playback still depends on the player format and whether YouTube serves anonymous
-          streams to your network. The BotGuard process now starts with its executable directory as its working directory,
+          observed dynamic-require failure. The build does not prove playback; YouTube
+          must serve an anonymous stream for the selected player format. The BotGuard process
+          now starts with its executable directory as its working directory,
           independent of the GTK launcher's current directory. Actions records whether this
           resolves the reported helper path failure; no playback claim is made from a build
           alone. If SABR still fails, the app displays the resolver error.
@@ -412,7 +412,7 @@ jobs:
           v1.2.6 playback follow-up patch SHA-256:
           bf504ce3f857625053a5728fa1f5702f043ec6809c0a4fc8b916e5becacf70c4
           v1.2.8 BotGuard launch-directory patch SHA-256:
-          b4157023ff528623b5deecd24a7aa027a6289e73db2aa5d2da45fc033c2595ee
+          d2126857506173b84b9d7883f175c60de0f4e43510f37f1074a5965dbe162d5c
           v1.2.6 n-sig matcher patch SHA-256:
           4f7cbacc5d81751a0c53f8820334052d339eee502c886085ffea594e80b61edc
           yt-dlp ejs 0.9.0 core SHA-256:
@@ -523,7 +523,7 @@ jobs:
             printf 'yt-dlp ejs 0.9.0 core SHA-256: e95781a62ab6b5932ceac708365c9a918f2640ac133855b8aa7242d50d5072a4\n'
             printf 'yt-dlp ejs 0.9.0 lib SHA-256: 4b7f3e91bb6ee6740cae291e0aa6e7298e796bc8215655ddb5f48040ae9a6e87\n'
             printf 'v1.2.8 ejs dynamic-require compatibility patch SHA-256: aa1c48135a9ebee0012c63a8ecd78ba06252be0232306db01e4ea022748f2701\n'
-            printf 'v1.2.8 BotGuard launch-directory patch SHA-256: b4157023ff528623b5deecd24a7aa027a6289e73db2aa5d2da45fc033c2595ee\n'
+            printf 'v1.2.8 BotGuard launch-directory patch SHA-256: d2126857506173b84b9d7883f175c60de0f4e43510f37f1074a5965dbe162d5c\n'
             printf 'Target: x86_64-pc-windows-gnu / MSYS2 UCRT64\n'
             printf 'Commands: cargo test -p innertube-js; cargo test -p yt-core -p yt-app; cargo build --release\n'
             printf 'Build/test/package result: PASS\n'
