@@ -160,8 +160,9 @@ jobs:
           mv "$sponsor_patch.lf" "$sponsor_patch"
           expected_sponsor_sha="a2ca180dc790178883a53f4286cae9ee013b1287370818faf79732ea3db32b11"
           echo "$expected_sponsor_sha  $sponsor_patch" | sha256sum -c -
-          git -C "$workspace" apply --check "$sponsor_patch"
-          git -C "$workspace" apply "$sponsor_patch"
+          sponsor_dir="$workspace/build-input/unpacked/yt-rs-Privacy-Edition-v1.2-EXP-SOURCE-PATCH/profile/config/plugins/sponsorblock"
+          git -C "$sponsor_dir" apply --check "$sponsor_patch"
+          git -C "$sponsor_dir" apply "$sponsor_patch"
 
       - name: Apply Privacy Edition patch and compile
         run: |
