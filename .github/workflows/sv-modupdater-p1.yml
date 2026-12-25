@@ -1,0 +1,42 @@
+name: Stardew Mod Updater P1 Windows
+on:
+  push:
+    branches: [sv-modupdater]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract source
+        shell: pwsh
+        run: |
+          Expand-Archive StardewModUpdater_P1_EXP_Source.zip -DestinationPath source
+          $manifest = Get-ChildItem source -Recurse -Filter Cargo.toml | Where-Object { $_.Directory.Name -eq 'src-tauri' } | Select-Object -First 1
+          if (!$manifest) { throw 'Tauri manifest missing' }
+          "MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
+      - name: Rust toolchain
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Tests
+        run: cargo test --manifest-path "$env:MANIFEST"
+      - name: Release build
+        run: cargo build --release --manifest-path "$env:MANIFEST"
+      - name: Package portable
+        shell: pwsh
+        run: |
+          $target = Join-Path (Split-Path $env:MANIFEST) 'target/release'
+          New-Item -ItemType Directory portable
+          $exe = Get-ChildItem $target -Filter *.exe
+          if (!$exe) { throw 'No executable produced' }
+          $exe | Copy-Item -Destination portable
+          Get-ChildItem $target -Filter *.dll | Copy-Item -Destination portable
+          Compress-Archive portable/* StardewModUpdater_P1_EXP_Win64_Portable.zip
+          (Get-FileHash StardewModUpdater_P1_EXP_Win64_Portable.zip -Algorithm SHA256).Hash | Set-Content StardewModUpdater_P1_EXP_Win64_Portable.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StardewModUpdater-P1-Win64
+          path: |
+            StardewModUpdater_P1_EXP_Win64_Portable.zip
+            StardewModUpdater_P1_EXP_Win64_Portable.zip.sha256
