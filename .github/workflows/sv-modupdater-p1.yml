@@ -1,4 +1,4 @@
-name: Stardew Mod Updater P2 Windows
+name: Stardew Mod Updater P3 Windows
 on:
   push:
     branches: [sv-modupdater]
@@ -13,7 +13,7 @@ jobs:
       - name: Extract source
         shell: pwsh
         run: |
-          Expand-Archive StardewModUpdater_P2_EXP_Source.zip -DestinationPath source
+          Expand-Archive StardewModUpdater_P3_EXP_Source.zip -DestinationPath source
           $manifest = Get-ChildItem source -Recurse -Filter Cargo.toml | Where-Object { $_.Directory.Name -eq 'src-tauri' } | Select-Object -First 1
           if (!$manifest) { throw 'Tauri manifest missing' }
           "MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
@@ -32,11 +32,11 @@ jobs:
           if (!$exe) { throw 'No executable produced' }
           $exe | Copy-Item -Destination portable
           Get-ChildItem $target -Filter *.dll | Copy-Item -Destination portable
-          Compress-Archive portable/* StardewModUpdater_P2_EXP_Win64_Portable.zip
-          (Get-FileHash StardewModUpdater_P2_EXP_Win64_Portable.zip -Algorithm SHA256).Hash | Set-Content StardewModUpdater_P2_EXP_Win64_Portable.zip.sha256
+          Compress-Archive portable/* StardewModUpdater_P3_EXP_Win64_Portable.zip
+          (Get-FileHash StardewModUpdater_P3_EXP_Win64_Portable.zip -Algorithm SHA256).Hash | Set-Content StardewModUpdater_P3_EXP_Win64_Portable.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: StardewModUpdater-P2-Win64
+          name: StardewModUpdater-P3-Win64
           path: |
-            StardewModUpdater_P2_EXP_Win64_Portable.zip
-            StardewModUpdater_P2_EXP_Win64_Portable.zip.sha256
+            StardewModUpdater_P3_EXP_Win64_Portable.zip
+            StardewModUpdater_P3_EXP_Win64_Portable.zip.sha256
