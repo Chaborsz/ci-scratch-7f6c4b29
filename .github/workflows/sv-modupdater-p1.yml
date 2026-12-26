@@ -1,4 +1,4 @@
-name: Stardew Mod Updater P4 Windows
+name: Stardew Mod Updater P5 Windows
 on:
   push:
     branches: [sv-modupdater]
@@ -17,7 +17,7 @@ jobs:
           $manifest = Get-ChildItem source -Recurse -Filter Cargo.toml | Where-Object { $_.Directory.Name -eq 'src-tauri' } | Select-Object -First 1
           if (!$manifest) { throw 'Tauri manifest missing' }
           "MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
-      - name: Reconstruct P4 from P3
+      - name: Reconstruct P5 from P3
         shell: pwsh
         run: |
           @'
@@ -57,7 +57,7 @@ jobs:
                       #[cfg(target_os = "windows")]
                       native_slow_click(&view, script.clone(), generation, clicked.clone(), app.clone());
                   }
-                  let _ = app.emit("nexus-diagnostic", "P4: no se detectó un botón inequívoco en 120 segundos.");
+                  let _ = app.emit("nexus-diagnostic", "P5: no se detectó un botón inequívoco en 120 segundos.");
               });
               Ok(file_id)
           }
@@ -83,14 +83,14 @@ jobs:
                           let args = wide(&json!({"type":kind,"x":x,"y":y,"button":"left","clickCount":1}).to_string());
                           let report = app.clone();
                           let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, _| {
-                              let _ = report.emit("nexus-diagnostic", format!("P4 CDP {kind}: {:?}", status));
+                              let _ = report.emit("nexus-diagnostic", format!("P5 CDP {kind}: {:?}", status));
                               Ok(())
                           }));
                           if let Err(error) = callback_core.CallDevToolsProtocolMethod(PCWSTR(method.as_ptr()), PCWSTR(args.as_ptr()), &done) {
-                              let _ = app.emit("nexus-diagnostic", format!("P4 CDP error: {error}"));
+                              let _ = app.emit("nexus-diagnostic", format!("P5 CDP error: {error}"));
                           }
                       }
-                      let _ = app.emit("nexus-diagnostic", "P4: botón detectado; pulsación nativa solicitada.");
+                      let _ = app.emit("nexus-diagnostic", "P5: botón detectado; pulsación nativa solicitada.");
                       Ok(())
                   }));
                   let js = wide(&script);
@@ -107,7 +107,111 @@ jobs:
           p.write_text(s.replace("async function setupEvents() {", 'async function setupEvents() {\n  await listen("nexus-diagnostic", (event) => log(String(event.payload), "warn"));', 1), encoding="utf-8")
           '@ | Set-Content -Encoding utf8 p4_patch.py
           python p4_patch.py
-          if ($LASTEXITCODE -ne 0) { throw 'P4 patch failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'P5 patch failed' }
+      - name: Add P5 web download backend
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          root = next(Path("source").rglob("src-tauri")).parent
+          p = root / "src-tauri/src/main.rs"
+          s = p.read_text(encoding="utf-8")
+          s = s.replace("static NEXUS_GENERATION:", '''static WEB_TARGET: std::sync::Mutex<Option<(PathBuf, String)>> = std::sync::Mutex::new(None);
+          static WEB_PENDING: std::sync::Mutex<Option<(PathBuf, PathBuf, String)>> = std::sync::Mutex::new(None);
+          static NEXUS_GENERATION:''',1)
+          s = s.replace("            .on_navigation(move |url| {", '''            .on_download(|view, event| {
+                          match event {
+                              tauri::webview::DownloadEvent::Requested { url, destination } => {
+                                  if url.scheme() != "https" { return false; }
+                                  let Ok(mut pending) = WEB_PENDING.lock() else { return false; };
+                                  if pending.is_some() { return false; }
+                                  let Ok(mut target) = WEB_TARGET.lock() else { return false; };
+                                  let Some((root, id)) = target.take() else { return false; };
+                                  let Ok(dir) = downloads_dir(&root) else { return false; };
+                                  let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+                                  let path = dir.join(format!("web-{stamp}.zip"));
+                                  *destination = path.clone();
+                                  *pending = Some((path, root, id));
+                                  let _ = view.emit("nexus-diagnostic", "P5: descarga web iniciada.");
+                                  true
+                              }
+                              tauri::webview::DownloadEvent::Finished { path, success, .. } => {
+                                  let Ok(mut pending) = WEB_PENDING.lock() else { return true; };
+                                  let Some((expected, root, id)) = pending.take() else { return true; };
+                                  let app = view.app_handle().clone();
+                                  if !success || path.as_ref() != Some(&expected) {
+                                      let _ = app.emit("web-install-result", json!({"ok":false,"message":"Descarga cancelada o ruta inesperada."}));
+                                      return true;
+                                  }
+                                  std::thread::spawn(move || {
+                                      let result = (|| {
+                                          if fs::metadata(&expected).map_err(|e| e.to_string())?.len() > MAX_ARCHIVE_BYTES {
+                                              return Err("Archivo demasiado grande.".to_string());
+                                          }
+                                          install_zip_for_mod(&expected, &root, &id)
+                                      })();
+                                      let payload = match result {
+                                          Ok(backup) => json!({"ok":true,"message":format!("Mod actualizado. Respaldo: {backup}")}),
+                                          Err(error) => json!({"ok":false,"message":error}),
+                                      };
+                                      let _ = app.emit("web-install-result", payload);
+                                  });
+                                  true
+                              }
+                              _ => true,
+                          }
+                      })
+                      .on_navigation(move |url| {''',1)
+          s = s.replace("            prepare_nexus_update,", "            prepare_nexus_update,\n            prepare_web_update,",1)
+          pos = s.index("#[tauri::command]\nfn open_nexus_mod")
+          s = s[:pos] + '''#[tauri::command]
+          fn prepare_web_update(app: tauri::AppHandle, root: String, unique_id: String, nexus_id: u64) -> Result<(), String> {
+              let root = PathBuf::from(root);
+              let mods = scan_mods_sync(&root)?;
+              if !mods.iter().any(|m| m.unique_id.eq_ignore_ascii_case(&unique_id) && m.nexus_id == Some(nexus_id)) {
+                  return Err("El mod seleccionado no coincide con Nexus.".into());
+              }
+              if WEB_PENDING.lock().map_err(|e| e.to_string())?.is_some() { return Err("Hay una descarga activa.".into()); }
+              *WEB_TARGET.lock().map_err(|e| e.to_string())? = Some((root, unique_id));
+              navigate_nexus(&app, &format!("https://www.nexusmods.com/stardewvalley/mods/{nexus_id}?tab=files"))
+          }
+          
+          ''' + s[pos:]
+          p.write_text(s, encoding="utf-8")
+          p = root / "ui/app.js"
+          s = p.read_text(encoding="utf-8")
+          s = s.replace('  if (!el("apiKey").value.trim()) return log("Introduce la Personal API Key.", "warn");','''  if (!el("apiKey").value.trim()) {
+              state.activeNexusTarget = item.uniqueId;
+              try {
+                await invoke("prepare_web_update", {root: state.root || rootInput.value.trim(), uniqueId: item.uniqueId, nexusId: item.nexusId});
+                syncNexusPanelState(true);
+                log("Selecciona Manual Download y confirma Slow Download en Nexus. El ZIP se instalará automáticamente.", "warn");
+              } catch (error) { log(String(error), "error"); }
+              return;
+            }''')
+          s = s.replace('  await listen("nexus-diagnostic",', '''  await listen("web-install-result", async (event) => {
+              const result = event.payload;
+              log(result.message, result.ok ? "ok" : "error");
+              if (result.ok) { state.activeNexusTarget = ""; await refreshAfterInstall(); await setNexusOpen(false); }
+            });
+            await listen("nexus-diagnostic",''',1)
+          s = s.replace('  await setNexusOpen(false);\n  el("pendingLinkText")', '''  if (!el("apiKey").value.trim()) {
+              log("Para descargar sin clave, utiliza Manual Download en la página del archivo.", "warn");
+              return;
+            }
+            await setNexusOpen(false);
+            el("pendingLinkText")''',1)
+          p.write_text(s, encoding="utf-8")
+          p = root / "ui/index.html"
+          s = p.read_text(encoding="utf-8")
+          s = s.replace('for="apiKey">Clave API','for="apiKey">Clave API (opcional)')
+          a = s.index('<p class="fine-print">La sesión de la web')
+          b = s.index('</p>',a)+4
+          s = s[:a] + '<p class="fine-print">Inicia sesión en Nexus. Sin clave API, usa Manual Download y confirma Slow Download; el ZIP se instala automáticamente. La clave solo es necesaria para NXM.</p>' + s[b:]
+          p.write_text(s, encoding="utf-8")
+          '@ | Set-Content -Encoding utf8 p5_patch.py
+          python p5_patch.py
+          if ($LASTEXITCODE -ne 0) { throw 'P5 patch failed' }
       - name: Rust toolchain
         run: rustup default stable-x86_64-pc-windows-msvc
       - name: Tests
@@ -123,11 +227,11 @@ jobs:
           if (!$exe) { throw 'No executable produced' }
           $exe | Copy-Item -Destination portable
           Get-ChildItem $target -Filter *.dll | Copy-Item -Destination portable
-          Compress-Archive portable/* StardewModUpdater_P4_EXP_Win64_Portable.zip
-          (Get-FileHash StardewModUpdater_P4_EXP_Win64_Portable.zip -Algorithm SHA256).Hash | Set-Content StardewModUpdater_P4_EXP_Win64_Portable.zip.sha256
+          Compress-Archive portable/* StardewModUpdater_P5_EXP_Win64_Portable.zip
+          (Get-FileHash StardewModUpdater_P5_EXP_Win64_Portable.zip -Algorithm SHA256).Hash | Set-Content StardewModUpdater_P5_EXP_Win64_Portable.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: StardewModUpdater-P4-Win64
+          name: StardewModUpdater-P5-Win64
           path: |
-            StardewModUpdater_P4_EXP_Win64_Portable.zip
-            StardewModUpdater_P4_EXP_Win64_Portable.zip.sha256
+            StardewModUpdater_P5_EXP_Win64_Portable.zip
+            StardewModUpdater_P5_EXP_Win64_Portable.zip.sha256
