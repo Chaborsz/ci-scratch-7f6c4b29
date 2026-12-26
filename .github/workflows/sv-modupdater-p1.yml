@@ -1,4 +1,4 @@
-name: Stardew Mod Updater P3 Windows
+name: Stardew Mod Updater P4 Windows
 on:
   push:
     branches: [sv-modupdater]
@@ -17,6 +17,97 @@ jobs:
           $manifest = Get-ChildItem source -Recurse -Filter Cargo.toml | Where-Object { $_.Directory.Name -eq 'src-tauri' } | Select-Object -First 1
           if (!$manifest) { throw 'Tauri manifest missing' }
           "MANIFEST=$($manifest.FullName)" >> $env:GITHUB_ENV
+      - name: Reconstruct P4 from P3
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          root = next(Path("source").rglob("src-tauri")).parent
+          p = root / "src-tauri/src/main.rs"
+          s = p.read_text(encoding="utf-8")
+          start = s.index("    let nonce = SystemTime::now()", s.index("let generation = NEXUS_GENERATION.fetch_add"))
+          end = s.index("\n#[tauri::command]", start)
+          s = s[:start] + r'''    let script = r#"(() => {
+           const u = new URL(location.href);
+           if (u.origin !== "https://www.nexusmods.com" || window.top !== window) return null;
+           const modPage = new RegExp("^/stardewvalley/mods/" + MOD_ID + "/?$").test(u.pathname);
+           const popup = /^\/Core\/Libs\/Common\/Widgets\/DownloadPopUp\/?$/i.test(u.pathname) && u.searchParams.get("id") === String(FILE_ID);
+           if (!modPage && !popup) return null;
+           if (u.searchParams.has("file_id") && u.searchParams.get("file_id") !== String(FILE_ID)) return null;
+           const norm = v => (v || "").replace(/\s+/g," ").trim();
+           const candidates = [...document.querySelectorAll("button,a,input,[role=button]")].filter(e => {
+             const labels = [e.innerText,e.textContent,e.value,e.getAttribute("aria-label"),e.title].map(norm);
+             return labels.some(t => /^(slow|free) download$/i.test(t)) && e.getClientRects().length > 0
+               && !e.disabled && !e.closest('[aria-disabled="true"],[inert]');
+           });
+           const unique=candidates.filter(e=>!candidates.some(other=>other!==e && e.contains(other)));
+           if(unique.length!==1) return null;
+           const e=unique[0]; e.scrollIntoView({block:"center",inline:"nearest"});
+           const r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+           const hit=document.elementFromPoint(x,y);
+           if(!hit || !(hit===e || e.contains(hit))) return null;
+           return {x,y};
+          })();"#.replace("MOD_ID", &nexus_id.to_string()).replace("FILE_ID", &file_id.to_string());
+              let clicked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+              std::thread::spawn(move || {
+                  for _ in 0..240 {
+                      std::thread::sleep(Duration::from_millis(500));
+                      if NEXUS_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation || clicked.load(std::sync::atomic::Ordering::SeqCst) { return; }
+                      let Some(view) = app.get_webview("nexus-panel") else { return; };
+                      #[cfg(target_os = "windows")]
+                      native_slow_click(&view, script.clone(), generation, clicked.clone(), app.clone());
+                  }
+                  let _ = app.emit("nexus-diagnostic", "P4: no se detectó un botón inequívoco en 120 segundos.");
+              });
+              Ok(file_id)
+          }
+          
+          #[cfg(target_os = "windows")]
+          fn native_slow_click(view: &tauri::Webview, script: String, generation: u64, clicked: std::sync::Arc<std::sync::atomic::AtomicBool>, app: tauri::AppHandle) {
+              use std::sync::atomic::Ordering::SeqCst;
+              use webview2_com::{ExecuteScriptCompletedHandler, CallDevToolsProtocolMethodCompletedHandler};
+              use windows_core::PCWSTR;
+              fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+              let _ = view.with_webview(move |platform| unsafe {
+                  let Ok(core) = platform.controller().CoreWebView2() else { return; };
+                  let callback_core = core.clone();
+                  let handler = ExecuteScriptCompletedHandler::create(Box::new(move |status, result| {
+                      status?;
+                      if NEXUS_GENERATION.load(SeqCst) != generation || clicked.load(SeqCst) { return Ok(()); }
+                      let Ok(point) = serde_json::from_str::<Value>(&result) else { return Ok(()); };
+                      let (Some(x), Some(y)) = (point.get("x").and_then(Value::as_f64), point.get("y").and_then(Value::as_f64)) else { return Ok(()); };
+                      if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 { return Ok(()); }
+                      if clicked.swap(true, SeqCst) { return Ok(()); }
+                      let method = wide("Input.dispatchMouseEvent");
+                      for kind in ["mousePressed", "mouseReleased"] {
+                          let args = wide(&json!({"type":kind,"x":x,"y":y,"button":"left","clickCount":1}).to_string());
+                          let report = app.clone();
+                          let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, _| {
+                              let _ = report.emit("nexus-diagnostic", format!("P4 CDP {kind}: {:?}", status));
+                              Ok(())
+                          }));
+                          if let Err(error) = callback_core.CallDevToolsProtocolMethod(PCWSTR(method.as_ptr()), PCWSTR(args.as_ptr()), &done) {
+                              let _ = app.emit("nexus-diagnostic", format!("P4 CDP error: {error}"));
+                          }
+                      }
+                      let _ = app.emit("nexus-diagnostic", "P4: botón detectado; pulsación nativa solicitada.");
+                      Ok(())
+                  }));
+                  let js = wide(&script);
+                  let _ = core.ExecuteScript(PCWSTR(js.as_ptr()), &handler);
+              });
+          }
+          ''' + s[end:]
+          p.write_text(s, encoding="utf-8")
+          p = root / "src-tauri/Cargo.toml"
+          p.write_text(p.read_text(encoding="utf-8") + "\n\n[target.'cfg(windows)'.dependencies]\nwebview2-com = \"0.39.1\"\nwindows-core = \"0.62.2\"\n", encoding="utf-8")
+          p = root / "ui/app.js"
+          s = p.read_text(encoding="utf-8")
+          assert "async function setupEvents() {" in s
+          p.write_text(s.replace("async function setupEvents() {", 'async function setupEvents() {\n  await listen("nexus-diagnostic", (event) => log(String(event.payload), "warn"));', 1), encoding="utf-8")
+          '@ | Set-Content -Encoding utf8 p4_patch.py
+          python p4_patch.py
+          if ($LASTEXITCODE -ne 0) { throw 'P4 patch failed' }
       - name: Rust toolchain
         run: rustup default stable-x86_64-pc-windows-msvc
       - name: Tests
@@ -32,11 +123,11 @@ jobs:
           if (!$exe) { throw 'No executable produced' }
           $exe | Copy-Item -Destination portable
           Get-ChildItem $target -Filter *.dll | Copy-Item -Destination portable
-          Compress-Archive portable/* StardewModUpdater_P3_EXP_Win64_Portable.zip
-          (Get-FileHash StardewModUpdater_P3_EXP_Win64_Portable.zip -Algorithm SHA256).Hash | Set-Content StardewModUpdater_P3_EXP_Win64_Portable.zip.sha256
+          Compress-Archive portable/* StardewModUpdater_P4_EXP_Win64_Portable.zip
+          (Get-FileHash StardewModUpdater_P4_EXP_Win64_Portable.zip -Algorithm SHA256).Hash | Set-Content StardewModUpdater_P4_EXP_Win64_Portable.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: StardewModUpdater-P3-Win64
+          name: StardewModUpdater-P4-Win64
           path: |
-            StardewModUpdater_P3_EXP_Win64_Portable.zip
-            StardewModUpdater_P3_EXP_Win64_Portable.zip.sha256
+            StardewModUpdater_P4_EXP_Win64_Portable.zip
+            StardewModUpdater_P4_EXP_Win64_Portable.zip.sha256
