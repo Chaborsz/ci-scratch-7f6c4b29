@@ -1,0 +1,59 @@
+name: NVIDIA RAW P1 builder validation
+
+"on":
+  push:
+    branches: [nvidia-raw]
+    paths:
+      - 'nvidia-raw-p1/**'
+      - '.github/workflows/nvidia-raw-p1.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test offline builder with synthetic fixtures
+        run: python -m unittest discover -s nvidia-raw-p1/tests -v
+      - name: Parse PowerShell scripts without executing them
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem nvidia-raw-p1/*.ps1 | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { $errors | Format-List | Out-String | Write-Error }
+          }
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create source-only builder ZIP
+        run: |
+          mkdir -p dist
+          python nvidia-raw-p1/package.py dist/NVIDIA_RAW_P1_Builder.zip
+          cd dist
+          sha256sum --check NVIDIA_RAW_P1_Builder.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NVIDIA-RAW-P1-Builder
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
