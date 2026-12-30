@@ -1,7 +1,9 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -40,6 +42,8 @@ class BuilderTests(unittest.TestCase):
         self.core.mkdir(parents=True)
         (self.src/"Optional.App").mkdir()
         (self.src/"Optional.App"/"app.txt").write_text("optional")
+        (self.src/"Optional.App"/"component.nvi").write_text(
+            '<Component name="Optional"><Dependency name="Display.Driver"/></Component>')
         (self.core/"display.inf").write_text("[Version]\nCatalogFile.NTamd64=display.cat\nDriverVer=01/01/2026,32.0.16.1742\n[SourceDisksFiles]\ncore.dll=1\n[Install]\nAddService=Example,0,Service\n[Service]\nServiceBinary=%12%\\core.dll\n",encoding="utf-8")
         (self.core/"display.cat").write_bytes(b"test catalog")
         (self.core/"core.dll").write_bytes(fake_pe())
@@ -59,6 +63,9 @@ class BuilderTests(unittest.TestCase):
         report=json.loads((out/"Audit"/"summary.json").read_text())
         self.assertTrue(report["candidate_install_allowed"])
         self.assertIn("Optional.App",report["omitted_top_level"])
+        components=json.loads((out/"Audit"/"source-components.json").read_text())
+        self.assertTrue(any(x["kind"]=="nvi" and not x["in_core"] and x.get("references")
+                            for x in components))
         z=Path(str(out)+".zip")
         self.assertTrue(zipfile.is_zipfile(z))
         self.assertEqual(Path(str(z)+".sha256").read_text().split()[0],hashlib.sha256(z.read_bytes()).hexdigest())
@@ -81,6 +88,17 @@ class BuilderTests(unittest.TestCase):
         p=self.run_build("--expected-driver-version","999.99")
         self.assertEqual(p.returncode,2,p.stderr)
         self.assertFalse((self.base/"P1_617.42"/"Display.Driver").exists())
+    @unittest.skipUnless(os.name == "nt" and shutil.which("pwsh"), "Windows PowerShell test")
+    def test_windows_dry_run_and_tamper(self):
+        p=self.run_build()
+        self.assertEqual(p.returncode,0,p.stderr)
+        out=self.base/"P1_617.42"
+        cmd=["pwsh","-NoProfile","-NonInteractive","-File",str(out/"Install-RAW-P1.ps1")]
+        check=subprocess.run(cmd,capture_output=True,text=True)
+        self.assertEqual(check.returncode,0,check.stderr)
+        self.assertIn("No system changes",check.stdout)
+        (out/"Display.Driver"/"core.dll").write_bytes(b"changed")
+        self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
     def test_output_inside_source_rejected(self):
         p=subprocess.run([sys.executable,str(ROOT/"build.py"),"--input",str(self.src),
                           "--output",str(self.src/"out")],capture_output=True)
