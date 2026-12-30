@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 
 VERSION = "P1"
@@ -201,6 +202,41 @@ def find_7zip(explicit):
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
 
+def component_metadata(root, allfiles, core_set):
+    records = []
+    for p in allfiles:
+        ext = p.suffix.casefold()
+        if ext not in {".nvi", ".inf", ".cat"}:
+            continue
+        row = {"path":p.relative_to(root).as_posix(),"in_core":p.resolve() in core_set,
+               "kind":ext[1:],"size":p.stat().st_size}
+        if ext == ".nvi":
+            try:
+                if p.stat().st_size > 4 * 1024 * 1024:
+                    raise ValueError("Manifest exceeds 4 MiB")
+                data = p.read_bytes()
+                declarations = data.replace(b"\0", b"").upper()
+                if b"<!DOCTYPE" in declarations or b"<!ENTITY" in declarations:
+                    raise ValueError("DTD and entity declarations are not parsed")
+                doc = ET.fromstring(data)
+                row["root_tag"] = doc.tag
+                row["references"] = [
+                    {"tag":e.tag,"attributes":dict(e.attrib),"text":(e.text or "").strip()[:256]}
+                    for e in doc.iter()
+                    if re.search(r"depend|component|service|package|prereq|require",e.tag,re.I)
+                    or any(re.search(r"depend|component|service|package|prereq|require",k,re.I) for k in e.attrib)
+                ][:2000]
+            except (ValueError, ET.ParseError) as e:
+                row["parse_note"] = str(e)
+        elif ext == ".inf" and p.resolve() not in core_set:
+            row["directives"] = [
+                {"section":s,"key":k,"value":v} for s,k,v in inf_entries(p)
+                if k.casefold() in {"driverver","addservice","servicebinary","include","needs","catalogfile","addcomponent"}
+                or k.casefold().startswith("catalogfile.")
+            ]
+        records.append(row)
+    return records
+
 def audit(root, core, auditdir, source_info, expected_version):
     allfiles = files_under(root)
     corefiles = files_under(core)
@@ -286,6 +322,7 @@ def audit(root, core, auditdir, source_info, expected_version):
     write_json(auditdir/"inf-directives.json",inf_report)
     write_json(auditdir/"pe-imports.json",pe_report)
     write_json(auditdir/"catalogs.json",cats)
+    write_json(auditdir/"source-components.json",component_metadata(root,allfiles,core_set))
     return summary, allfiles, inventory
 
 def main():
